@@ -1,0 +1,402 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ─── Global Primitives ───
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'karpenkoov32@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidUrlOrEmpty(val) {
+      return val is string && val.size() <= 512 && (
+        val == '' ||
+        val.matches('^https://.*') ||
+        val.matches('^http://localhost.*') ||
+        val.matches('^http://127\\.0\\.0\\.1.*') ||
+        val.matches('^/src/assets/.*')
+      );
+    }
+
+    function isValidGameId(val) {
+      return val is string && val.size() >= 1 && val.size() <= 64 && val.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    // Master Gate helper for user subcollections
+    function parentUserExists(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId));
+    }
+
+    // ─── Validation Blueprints ───
+    function isValidUserProfile(data) {
+      return data.keys().hasAll([
+          'ownerUid', 'telegramId', 'firstName', 'username', 'avatarUrl',
+          'coins', 'stars', 'level', 'xp', 'gamesPlayed', 'gamesWon',
+          'totalCoinsEarned', 'streakDays', 'referralsCount', 'referralCode',
+          'bestNeighbor', 'bestG2048', 'soundEnabled', 'hapticsEnabled',
+          'equippedFrame', 'equippedNeighborSkin', 'dailyCurrentDay',
+          'dailyLastClaimDate', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerUid', 'telegramId', 'firstName', 'username', 'avatarUrl',
+          'coins', 'stars', 'level', 'xp', 'gamesPlayed', 'gamesWon',
+          'totalCoinsEarned', 'streakDays', 'referralsCount', 'referralCode',
+          'bestNeighbor', 'bestG2048', 'soundEnabled', 'hapticsEnabled',
+          'equippedFrame', 'equippedNeighborSkin', 'dailyCurrentDay',
+          'dailyLastClaimDate', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerUid == request.auth.uid
+        && data.telegramId is number && data.telegramId >= 0 && data.telegramId <= 9999999999999
+        && data.firstName is string && data.firstName.size() >= 1 && data.firstName.size() <= 64
+        && data.username is string && data.username.size() >= 1 && data.username.size() <= 64
+        && isValidUrlOrEmpty(data.avatarUrl)
+        && data.coins is number && data.coins >= 0 && data.coins <= 10000000
+        && data.stars is number && data.stars >= 0 && data.stars <= 1000000
+        && data.level is number && data.level >= 1 && data.level <= 500
+        && data.xp is number && data.xp >= 0 && data.xp <= 100000000
+        && data.gamesPlayed is number && data.gamesPlayed >= 0 && data.gamesPlayed <= 1000000
+        && data.gamesWon is number && data.gamesWon >= 0 && data.gamesWon <= 1000000
+        && data.totalCoinsEarned is number && data.totalCoinsEarned >= 0 && data.totalCoinsEarned <= 100000000
+        && data.streakDays is number && data.streakDays >= 0 && data.streakDays <= 3650
+        && data.referralsCount is number && data.referralsCount >= 0 && data.referralsCount <= 100000
+        && isValidGameId(data.referralCode)
+        && data.bestNeighbor is number && data.bestNeighbor >= 0 && data.bestNeighbor <= 10000000
+        && data.bestG2048 is number && data.bestG2048 >= 0 && data.bestG2048 <= 10000000
+        && data.soundEnabled is bool
+        && data.hapticsEnabled is bool
+        && isValidGameId(data.equippedFrame)
+        && isValidGameId(data.equippedNeighborSkin)
+        && data.dailyCurrentDay is number && data.dailyCurrentDay >= 1 && data.dailyCurrentDay <= 7
+        && data.dailyLastClaimDate is string && data.dailyLastClaimDate.size() <= 16
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidInventoryItem(data) {
+      return data.keys().hasAll(['ownerUid', 'itemId', 'quantity', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerUid', 'itemId', 'quantity', 'createdAt', 'updatedAt'])
+        && data.ownerUid == request.auth.uid
+        && isValidGameId(data.itemId)
+        && data.quantity is number && data.quantity >= 0 && data.quantity <= 999
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAchievement(data) {
+      return data.keys().hasAll(['ownerUid', 'achievementId', 'sourceGameId', 'createdAt'])
+        && data.keys().hasOnly(['ownerUid', 'achievementId', 'sourceGameId', 'createdAt'])
+        && data.ownerUid == request.auth.uid
+        && isValidGameId(data.achievementId)
+        && isValidGameId(data.sourceGameId)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidTransaction(data) {
+      return data.keys().hasAll(['ownerUid', 'type', 'title', 'amountCoins', 'amountStars', 'createdAt'])
+        && data.keys().hasOnly(['ownerUid', 'type', 'title', 'amountCoins', 'amountStars', 'itemId', 'gameId', 'createdAt'])
+        && data.ownerUid == request.auth.uid
+        && data.type in ['game_reward', 'daily_bonus', 'shop_coins', 'stars_purchase', 'consumable_use', 'anti_cheat_blocked']
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && data.amountCoins is number && data.amountCoins >= -10000000 && data.amountCoins <= 10000000
+        && data.amountStars is number && data.amountStars >= -1000000 && data.amountStars <= 1000000
+        && (!('itemId' in data) || (data.itemId is string && data.itemId.size() <= 64))
+        && (!('gameId' in data) || (data.gameId is string && data.gameId.size() <= 64))
+        && data.createdAt is timestamp;
+    }
+
+    function isValidGameSession(data) {
+      return data.keys().hasAll(['ownerUid', 'sessionToken', 'gameId', 'status', 'score', 'durationSec', 'createdAt'])
+        && data.keys().hasOnly(['ownerUid', 'sessionToken', 'gameId', 'status', 'score', 'durationSec', 'createdAt'])
+        && data.ownerUid == request.auth.uid
+        && data.sessionToken is string && data.sessionToken.size() >= 4 && data.sessionToken.size() <= 96 && data.sessionToken.matches('^[a-zA-Z0-9_\\-]+$')
+        && isValidGameId(data.gameId)
+        && data.status in ['completed', 'rejected', 'aborted']
+        && data.score is number && data.score >= 0 && data.score <= 100000000
+        && data.durationSec is number && data.durationSec >= 0 && data.durationSec <= 86400
+        && data.createdAt is timestamp;
+    }
+
+    function isValidUserGameLink(data) {
+      return data.keys().hasAll(['ownerUid', 'gameId', 'title', 'genre', 'entryUrl', 'isCustom', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerUid', 'gameId', 'title', 'genre', 'entryUrl', 'isCustom', 'createdAt', 'updatedAt'])
+        && data.ownerUid == request.auth.uid
+        && isValidGameId(data.gameId)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 80
+        && data.genre in ['stealth', 'puzzle', 'arcade']
+        && isValidUrlOrEmpty(data.entryUrl)
+        && data.isCustom is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidLeaderboardEntry(data) {
+      return data.keys().hasAll([
+          'ownerUid', 'visibility', 'displayName', 'username', 'frameClass',
+          'xp', 'neighborBest', 'g2048Best', 'level', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerUid', 'visibility', 'displayName', 'username', 'frameClass',
+          'xp', 'neighborBest', 'g2048Best', 'level', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerUid == request.auth.uid
+        && data.visibility == 'public'
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 64
+        && data.username is string && data.username.size() >= 1 && data.username.size() <= 64
+        && data.frameClass is string && data.frameClass.size() >= 1 && data.frameClass.size() <= 48 && data.frameClass.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.xp is number && data.xp >= 0 && data.xp <= 100000000
+        && data.neighborBest is number && data.neighborBest >= 0 && data.neighborBest <= 10000000
+        && data.g2048Best is number && data.g2048Best >= 0 && data.g2048Best <= 10000000
+        && data.level is number && data.level >= 1 && data.level <= 500
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidGameRegistry(data) {
+      return data.keys().hasAll([
+          'gameId', 'title', 'description', 'genre', 'entryUrl',
+          'version', 'status', 'visibility', 'maxScorePerSec', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'gameId', 'title', 'description', 'genre', 'entryUrl',
+          'version', 'status', 'visibility', 'maxScorePerSec', 'createdAt', 'updatedAt'
+        ])
+        && isValidGameId(data.gameId)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 80
+        && data.description is string && data.description.size() <= 400
+        && data.genre in ['stealth', 'puzzle', 'arcade']
+        && isValidUrlOrEmpty(data.entryUrl)
+        && data.version is string && data.version.size() >= 1 && data.version.size() <= 32
+        && data.status in ['active', 'coming_soon']
+        && data.visibility == 'public'
+        && data.maxScorePerSec is number && data.maxScorePerSec >= 1 && data.maxScorePerSec <= 100000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // ─── Admins Collection (Read-only lookup; managed via Firebase Console) ───
+    match /admins/{adminUid} {
+      allow get: if isValidId(adminUid) && isOwner(adminUid);
+      allow list, create, update, delete: if false;
+    }
+
+    // ─── Private User Profile & Subcollections ───
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if false;
+
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(userId)
+        && isValidUserProfile(incoming())
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            isOwner(userId) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'firstName', 'username', 'avatarUrl',
+              'coins', 'stars', 'level', 'xp',
+              'gamesPlayed', 'gamesWon', 'totalCoinsEarned',
+              'streakDays', 'bestNeighbor', 'bestG2048',
+              'soundEnabled', 'hapticsEnabled',
+              'equippedFrame', 'equippedNeighborSkin',
+              'dailyCurrentDay', 'dailyLastClaimDate', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isValidId(userId) && (isOwner(userId) || isAdmin());
+
+      // Inventory subcollection
+      match /inventory/{itemId} {
+        allow get: if isValidId(userId) && isValidId(itemId) && (isOwner(userId) || isAdmin());
+        allow list: if isOwner(userId) && resource.data.ownerUid == request.auth.uid;
+
+        allow create: if isValidId(userId) && isValidId(itemId)
+          && isOwner(userId)
+          && isValidInventoryItem(incoming())
+          && incoming().itemId == itemId
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && parentUserExists(userId);
+
+        allow update: if isValidId(userId) && isValidId(itemId)
+          && isValidInventoryItem(incoming())
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().itemId == existing().itemId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            isAdmin() ||
+            (isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly(['quantity', 'updatedAt']))
+          );
+
+        allow delete: if isValidId(userId) && isValidId(itemId) && (isOwner(userId) || isAdmin());
+      }
+
+      // Achievements subcollection (append-only)
+      match /achievements/{achievementId} {
+        allow get: if isValidId(userId) && isValidId(achievementId) && (isOwner(userId) || isAdmin());
+        allow list: if isOwner(userId) && resource.data.ownerUid == request.auth.uid;
+
+        allow create: if isValidId(userId) && isValidId(achievementId)
+          && isOwner(userId)
+          && isValidAchievement(incoming())
+          && incoming().achievementId == achievementId
+          && incoming().createdAt == request.time
+          && parentUserExists(userId);
+
+        allow update, delete: if false;
+      }
+
+      // Transactions subcollection (immutable audit log)
+      match /transactions/{txId} {
+        allow get: if isValidId(userId) && isValidId(txId) && (isOwner(userId) || isAdmin());
+        allow list: if isOwner(userId) && resource.data.ownerUid == request.auth.uid;
+
+        allow create: if isValidId(userId) && isValidId(txId)
+          && isOwner(userId)
+          && isValidTransaction(incoming())
+          && incoming().createdAt == request.time
+          && parentUserExists(userId);
+
+        allow update, delete: if false;
+      }
+
+      // Sessions subcollection (immutable terminal session logs)
+      match /sessions/{sessionId} {
+        allow get: if isValidId(userId) && isValidId(sessionId) && (isOwner(userId) || isAdmin());
+        allow list: if isOwner(userId) && resource.data.ownerUid == request.auth.uid;
+
+        allow create: if isValidId(userId) && isValidId(sessionId)
+          && isOwner(userId)
+          && isValidGameSession(incoming())
+          && incoming().createdAt == request.time
+          && parentUserExists(userId);
+
+        allow update, delete: if false;
+      }
+
+      // Personal external game URL links (Cloudflare Pages testing)
+      match /gameLinks/{gameId} {
+        allow get: if isValidId(userId) && isValidId(gameId) && (isOwner(userId) || isAdmin());
+        allow list: if isOwner(userId) && resource.data.ownerUid == request.auth.uid;
+
+        allow create: if isValidId(userId) && isValidId(gameId)
+          && isOwner(userId)
+          && isValidUserGameLink(incoming())
+          && incoming().gameId == gameId
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && parentUserExists(userId);
+
+        allow update: if isValidId(userId) && isValidId(gameId)
+          && isValidUserGameLink(incoming())
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().gameId == existing().gameId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            isAdmin() ||
+            (isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'genre', 'entryUrl', 'updatedAt']))
+          );
+
+        allow delete: if isValidId(userId) && isValidId(gameId) && (isOwner(userId) || isAdmin());
+      }
+    }
+
+    // ─── Public Non-PII Leaderboard ───
+    match /leaderboard/{userId} {
+      allow get: if isValidId(userId) && isSignedIn() && resource.data.visibility == 'public';
+      allow list: if isSignedIn() && resource.data.visibility == 'public' && request.query.limit <= 50;
+
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidLeaderboardEntry(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(userId)
+        && isValidLeaderboardEntry(incoming())
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            isOwner(userId) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName', 'username', 'frameClass',
+              'xp', 'neighborBest', 'g2048Best', 'level', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isValidId(userId) && (isOwner(userId) || isAdmin());
+    }
+
+    // ─── Global Game Registry (Admin Managed) ───
+    match /games/{gameId} {
+      allow get: if isValidId(gameId) && isSignedIn() && resource.data.visibility == 'public';
+      allow list: if isSignedIn() && resource.data.visibility == 'public' && request.query.limit <= 50;
+
+      allow create: if isValidId(gameId)
+        && isAdmin()
+        && isValidGameRegistry(incoming())
+        && incoming().gameId == gameId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(gameId)
+        && isAdmin()
+        && isValidGameRegistry(incoming())
+        && incoming().gameId == existing().gameId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'description', 'genre', 'entryUrl',
+          'version', 'status', 'maxScorePerSec', 'updatedAt'
+        ]);
+
+      allow delete: if isValidId(gameId) && isAdmin();
+    }
+  }
+}

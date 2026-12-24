@@ -1,0 +1,498 @@
+{
+  "entities": {
+    "UserProfileDoc": {
+      "title": "UserProfileDoc",
+      "description": "Приватный профиль игрока NEXUS PLAY (балансы, статистика, настройки, экипировка, ежедневный бонус и персональные ссылки игр).",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "description": "Firebase Auth UID владельца документа.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "telegramId": {
+          "type": "number",
+          "description": "Идентификатор пользователя Telegram или локальный ID."
+        },
+        "firstName": {
+          "type": "string",
+          "description": "Отображаемое имя игрока.",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "username": {
+          "type": "string",
+          "description": "Username игрока.",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "avatarUrl": {
+          "type": "string",
+          "description": "URL или путь к аватару.",
+          "maxLength": 512
+        },
+        "coins": {
+          "type": "number",
+          "description": "Баланс монет."
+        },
+        "stars": {
+          "type": "number",
+          "description": "Баланс Telegram Stars (тестовый/учетный)."
+        },
+        "level": {
+          "type": "number",
+          "description": "Уровень игрока."
+        },
+        "xp": {
+          "type": "number",
+          "description": "Суммарный опыт игрока."
+        },
+        "gamesPlayed": {
+          "type": "number",
+          "description": "Количество сыгранных партий."
+        },
+        "gamesWon": {
+          "type": "number",
+          "description": "Количество побед."
+        },
+        "totalCoinsEarned": {
+          "type": "number",
+          "description": "Суммарно заработано монет."
+        },
+        "streakDays": {
+          "type": "number",
+          "description": "Текущая серия ежедневных входов."
+        },
+        "referralsCount": {
+          "type": "number",
+          "description": "Количество приглашенных друзей."
+        },
+        "referralCode": {
+          "type": "string",
+          "description": "Реферальный код игрока.",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "bestNeighbor": {
+          "type": "number",
+          "description": "Личный рекорд в игре Как достать соседа."
+        },
+        "bestG2048": {
+          "type": "number",
+          "description": "Личный рекорд в игре 2048."
+        },
+        "soundEnabled": {
+          "type": "boolean",
+          "description": "Включены ли звуковые эффекты."
+        },
+        "hapticsEnabled": {
+          "type": "boolean",
+          "description": "Включена ли вибрация."
+        },
+        "equippedFrame": {
+          "type": "string",
+          "description": "ID экипированной рамки профиля.",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "equippedNeighborSkin": {
+          "type": "string",
+          "description": "ID экипированного скина для игры Как достать соседа.",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "dailyCurrentDay": {
+          "type": "number",
+          "description": "Текущий день цикла ежедневного бонуса (1-7)."
+        },
+        "dailyLastClaimDate": {
+          "type": "string",
+          "description": "Дата последнего получения бонуса YYYY-MM-DD или пустая строка.",
+          "maxLength": 16
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Серверное время создания профиля."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Серверное время последнего обновления."
+        }
+      },
+      "required": [
+        "ownerUid",
+        "telegramId",
+        "firstName",
+        "username",
+        "avatarUrl",
+        "coins",
+        "stars",
+        "level",
+        "xp",
+        "gamesPlayed",
+        "gamesWon",
+        "totalCoinsEarned",
+        "streakDays",
+        "referralsCount",
+        "referralCode",
+        "bestNeighbor",
+        "bestG2048",
+        "soundEnabled",
+        "hapticsEnabled",
+        "equippedFrame",
+        "equippedNeighborSkin",
+        "dailyCurrentDay",
+        "dailyLastClaimDate",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "InventoryItemDoc": {
+      "title": "InventoryItemDoc",
+      "description": "Купленный предмет или расходник в инвентаре игрока.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "itemId": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "quantity": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerUid", "itemId", "quantity", "createdAt", "updatedAt"]
+    },
+    "UnlockedAchievementDoc": {
+      "title": "UnlockedAchievementDoc",
+      "description": "Разблокированное достижение игрока.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "achievementId": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "sourceGameId": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerUid", "achievementId", "sourceGameId", "createdAt"]
+    },
+    "TransactionDoc": {
+      "title": "TransactionDoc",
+      "description": "Неизменяемая запись об операции с монетами, Stars или античите.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "game_reward",
+            "daily_bonus",
+            "shop_coins",
+            "stars_purchase",
+            "consumable_use",
+            "anti_cheat_blocked"
+          ]
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "amountCoins": {
+          "type": "number"
+        },
+        "amountStars": {
+          "type": "number"
+        },
+        "itemId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "gameId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerUid", "type", "title", "amountCoins", "amountStars", "createdAt"]
+    },
+    "GameSessionDoc": {
+      "title": "GameSessionDoc",
+      "description": "Запись о завершенной или отклоненной античитом игровой сессии.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "sessionToken": {
+          "type": "string",
+          "maxLength": 96,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "gameId": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["completed", "rejected", "aborted"]
+        },
+        "score": {
+          "type": "number"
+        },
+        "durationSec": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerUid", "sessionToken", "gameId", "status", "score", "durationSec", "createdAt"]
+    },
+    "LeaderboardEntryDoc": {
+      "title": "LeaderboardEntryDoc",
+      "description": "Публичная строка рейтинга без PII (только имя, username, рамка, XP и рекорды игр).",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "visibility": {
+          "type": "string",
+          "enum": ["public"]
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "username": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "frameClass": {
+          "type": "string",
+          "maxLength": 48,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "xp": {
+          "type": "number"
+        },
+        "neighborBest": {
+          "type": "number"
+        },
+        "g2048Best": {
+          "type": "number"
+        },
+        "level": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerUid",
+        "visibility",
+        "displayName",
+        "username",
+        "frameClass",
+        "xp",
+        "neighborBest",
+        "g2048Best",
+        "level",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "GameRegistryDoc": {
+      "title": "GameRegistryDoc",
+      "description": "Централизованная запись реестра игр (управляется администратором хаба).",
+      "type": "object",
+      "properties": {
+        "gameId": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "genre": {
+          "type": "string",
+          "enum": ["stealth", "puzzle", "arcade"]
+        },
+        "entryUrl": {
+          "type": "string",
+          "maxLength": 512
+        },
+        "version": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "coming_soon"]
+        },
+        "visibility": {
+          "type": "string",
+          "enum": ["public"]
+        },
+        "maxScorePerSec": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "gameId",
+        "title",
+        "description",
+        "genre",
+        "entryUrl",
+        "version",
+        "status",
+        "visibility",
+        "maxScorePerSec",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserGameLinkDoc": {
+      "title": "UserGameLinkDoc",
+      "description": "Персональная тестовая ссылка игры, сохраненная пользователем в своем профиле.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "gameId": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "genre": {
+          "type": "string",
+          "enum": ["stealth", "puzzle", "arcade"]
+        },
+        "entryUrl": {
+          "type": "string",
+          "maxLength": 512
+        },
+        "isCustom": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerUid", "gameId", "title", "genre", "entryUrl", "isCustom", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfileDoc" },
+      "description": "Приватный профиль игрока. Доступен только владельцу и администратору."
+    },
+    "/users/{userId}/inventory/{itemId}": {
+      "schema": { "$ref": "#/entities/InventoryItemDoc" },
+      "description": "Подколлекция инвентаря игрока."
+    },
+    "/users/{userId}/achievements/{achievementId}": {
+      "schema": { "$ref": "#/entities/UnlockedAchievementDoc" },
+      "description": "Подколлекция открытых достижений игрока."
+    },
+    "/users/{userId}/transactions/{txId}": {
+      "schema": { "$ref": "#/entities/TransactionDoc" },
+      "description": "Подколлекция истории транзакций игрока (неизменяемая после создания)."
+    },
+    "/users/{userId}/sessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/GameSessionDoc" },
+      "description": "Подколлекция логов игровых сессий (одноразовая фиксация результата)."
+    },
+    "/users/{userId}/gameLinks/{gameId}": {
+      "schema": { "$ref": "#/entities/UserGameLinkDoc" },
+      "description": "Подколлекция подключенных пользователем тестовых ссылок игр."
+    },
+    "/leaderboard/{userId}": {
+      "schema": { "$ref": "#/entities/LeaderboardEntryDoc" },
+      "description": "Публичная таблица лидеров без PII."
+    },
+    "/games/{gameId}": {
+      "schema": { "$ref": "#/entities/GameRegistryDoc" },
+      "description": "Глобальный реестр игр хаба (чтение авторизованным, запись только админу)."
+    }
+  }
+}

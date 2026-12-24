@@ -1,0 +1,6 @@
+{
+  "name": "NEXUS PLAY",
+  "description": "Игровой хаб-платформа Telegram Mini App с каталогом игр, магазином скинов, рейтингами и протоколом HUB_BRIDGE_V1.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
