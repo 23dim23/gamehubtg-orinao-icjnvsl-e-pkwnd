@@ -8,6 +8,7 @@ interface TelegramHapticFeedback {
 }
 
 interface TelegramWebAppInstance {
+  initData?: string;
   initDataUnsafe?: {
     user?: {
       id?: number;
@@ -41,6 +42,11 @@ export function setHapticsEnabled(enabled: boolean): void {
 function getWebApp(): TelegramWebAppInstance | null {
   if (typeof window === 'undefined') return null;
   return window.Telegram?.WebApp ?? null;
+}
+
+export function getTelegramInitData(): string {
+  const raw = getWebApp()?.initData;
+  return typeof raw === 'string' ? raw.trim() : '';
 }
 
 export function initTelegramWebApp(): TelegramUserInfo {

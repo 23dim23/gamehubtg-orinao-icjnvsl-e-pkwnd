@@ -7,7 +7,6 @@ import {
   Copy,
   Link2,
   Lock,
-  LogOut,
   RefreshCw,
   RotateCcw,
   Smartphone,
@@ -38,10 +37,9 @@ interface ProfilePageProps {
   unlockedAchievements: UnlockedAchievement[];
   connectedGamesCount: number;
   transactions: TransactionRecord[];
-  cloudEmail: string | null;
+  cloudConnected: boolean;
+  cloudStatusNote: string;
   cloudSyncing: boolean;
-  onCloudSignIn: () => void;
-  onCloudSignOut: () => void;
   onCloudRefresh: () => void;
   onEquipToggle: (item: ShopItem) => void;
   onOpenGameConnect: () => void;
@@ -61,10 +59,9 @@ export function ProfilePage({
   unlockedAchievements,
   connectedGamesCount,
   transactions,
-  cloudEmail,
+  cloudConnected,
+  cloudStatusNote,
   cloudSyncing,
-  onCloudSignIn,
-  onCloudSignOut,
   onCloudRefresh,
   onEquipToggle,
   onOpenGameConnect,
@@ -151,60 +148,38 @@ export function ProfilePage({
         </div>
       </section>
 
-      {/* Firebase Cloud Account Sync */}
-      <section className="nexus-card rounded-2xl p-3.5 space-y-2.5">
-        <div className="flex items-center justify-between gap-2">
+      {/* Telegram ID Cloud Sync */}
+      <section className="nexus-card rounded-2xl p-3.5">
+        <div className="flex items-center justify-between gap-2.5">
           <div className="flex items-center gap-2.5 min-w-0">
             <div
               className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
-                cloudEmail ? 'bg-[#22C55E]/15 text-[#22C55E]' : 'bg-[#1C2332] text-[#8A94A6]'
+                cloudConnected ? 'bg-[#22C55E]/15 text-[#22C55E]' : 'bg-[#00D2FF]/12 text-[#00D2FF]'
               }`}
             >
-              {cloudEmail ? <Cloud className="w-4.5 h-4.5" /> : <CloudOff className="w-4.5 h-4.5" />}
+              {cloudConnected ? <Cloud className="w-4.5 h-4.5" /> : <CloudOff className="w-4.5 h-4.5" />}
             </div>
             <div className="min-w-0">
               <div className="text-[13px] font-semibold text-[#F3F6FA]">
-                {cloudEmail ? 'Firebase подключен' : 'Облачное сохранение'}
+                {cloudConnected ? 'Облако синхронизировано' : 'Привязка по Telegram ID'}
               </div>
               <div className="text-[11px] text-[#8A94A6] truncate">
-                {cloudEmail || 'Сейчас данные хранятся локально'}
+                {cloudStatusNote}
               </div>
             </div>
           </div>
 
-          {cloudEmail && (
-            <button
-              type="button"
-              onClick={onCloudRefresh}
-              disabled={cloudSyncing}
-              className="w-8 h-8 rounded-lg bg-[#0B0E14] border border-white/10 flex items-center justify-center text-[#00D2FF] disabled:opacity-50 shrink-0"
-              aria-label="Синхронизировать с облаком"
-              title="Синхронизировать с облаком"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${cloudSyncing ? 'animate-spin' : ''}`} />
-            </button>
-          )}
-        </div>
-
-        {cloudEmail ? (
           <button
             type="button"
-            onClick={onCloudSignOut}
-            className="w-full flex items-center justify-center gap-1.5 h-9 rounded-xl bg-[#0B0E14] border border-white/10 text-[12px] font-medium text-[#8A94A6] hover:text-[#F3F6FA]"
-          >
-            <LogOut className="w-3.5 h-3.5" />
-            <span>Выйти из Google-аккаунта</span>
-          </button>
-        ) : (
-          <button
-            type="button"
-            onClick={onCloudSignIn}
+            onClick={onCloudRefresh}
             disabled={cloudSyncing}
-            className="w-full h-10 rounded-xl nexus-btn-primary text-[12.5px] font-semibold disabled:opacity-50"
+            className="w-8 h-8 rounded-lg bg-[#0B0E14] border border-white/10 flex items-center justify-center text-[#00D2FF] disabled:opacity-50 shrink-0"
+            aria-label="Синхронизировать с облаком"
+            title="Синхронизировать с облаком"
           >
-            {cloudSyncing ? 'Подключение...' : 'Войти через Google и синхронизировать'}
+            <RefreshCw className={`w-3.5 h-3.5 ${cloudSyncing ? 'animate-spin' : ''}`} />
           </button>
-        )}
+        </div>
       </section>
 
       {/* External Games Connection (Cloudflare Pages / SDK) */}

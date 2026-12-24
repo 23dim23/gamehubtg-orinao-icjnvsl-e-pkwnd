@@ -17,8 +17,17 @@ service cloud.firestore {
       return isSignedIn() && request.auth.token.email_verified == true;
     }
 
+    function isTelegramUser() {
+      return isSignedIn()
+        && request.auth.token.firebase.sign_in_provider == 'custom'
+        && request.auth.token.provider == 'telegram'
+        && request.auth.token.telegram_id is int
+        && request.auth.token.telegram_id > 0;
+    }
+
     function isOwner(userId) {
-      return isVerifiedUser() && request.auth.uid == userId;
+      return (isVerifiedUser() && request.auth.uid == userId)
+        || (isTelegramUser() && request.auth.uid == userId && userId == 'tg_' + string(request.auth.token.telegram_id));
     }
 
     function isAdmin() {
@@ -79,6 +88,7 @@ service cloud.firestore {
         ])
         && data.ownerUid == request.auth.uid
         && data.telegramId is number && data.telegramId >= 0 && data.telegramId <= 9999999999999
+        && (!isTelegramUser() || data.telegramId == request.auth.token.telegram_id)
         && data.firstName is string && data.firstName.size() >= 1 && data.firstName.size() <= 64
         && data.username is string && data.username.size() >= 1 && data.username.size() <= 64
         && isValidUrlOrEmpty(data.avatarUrl)

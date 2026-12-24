@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { GameGenre, GameRecord } from '../types';
 import { copyToClipboard } from '../services/telegram';
+import { GAME_HEADERS_SNIPPET, HUB_DOMAIN } from '../config/hub';
 
 interface GameConnectModalProps {
   games: GameRecord[];
@@ -59,6 +60,7 @@ export function GameConnectModal({
   const [newGenre, setNewGenre] = useState<Exclude<GameGenre, 'all' | 'coming_soon'>>('stealth');
   const [newUrl, setNewUrl] = useState('');
   const [copiedSdk, setCopiedSdk] = useState(false);
+  const [copiedHeaders, setCopiedHeaders] = useState(false);
 
   const handleSave = (game: GameRecord) => {
     const val = draftUrls[game.game_id] ?? '';
@@ -98,6 +100,13 @@ export function GameConnectModal({
     setCopiedSdk(true);
     onNotify('Спецификация скопирована', 'Вставьте ее в чат разработки игры', 'success');
     window.setTimeout(() => setCopiedSdk(false), 1800);
+  };
+
+  const handleCopyHeaders = async () => {
+    await copyToClipboard(GAME_HEADERS_SNIPPET);
+    setCopiedHeaders(true);
+    onNotify('Правило _headers скопировано', `Домен хаба: ${HUB_DOMAIN}`, 'success');
+    window.setTimeout(() => setCopiedHeaders(false), 1800);
   };
 
   return (
@@ -303,6 +312,23 @@ export function GameConnectModal({
                 {copiedSdk ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
                 <span>{copiedSdk ? 'Контракт скопирован' : 'Скопировать контракт для чата игры'}</span>
               </button>
+
+              <div className="pt-2 border-t border-white/[0.06] space-y-2">
+                <div className="text-[12px] font-semibold text-[#F3F6FA]">
+                  Заголовок для iframe (public/_headers)
+                </div>
+                <pre className="p-3 rounded-xl bg-[#0B0E14] border border-white/[0.08] text-[11px] font-mono text-[#00D2FF] whitespace-pre-wrap leading-relaxed break-all">
+                  {GAME_HEADERS_SNIPPET}
+                </pre>
+                <button
+                  type="button"
+                  onClick={handleCopyHeaders}
+                  className="w-full h-10 rounded-xl bg-[#0B0E14] border border-[#00D2FF]/35 text-[12px] font-semibold text-[#00D2FF] flex items-center justify-center gap-1.5"
+                >
+                  {copiedHeaders ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                  <span>{copiedHeaders ? 'Скопировано' : 'Скопировать _headers для игры'}</span>
+                </button>
+              </div>
             </div>
           )}
         </div>

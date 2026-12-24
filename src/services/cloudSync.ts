@@ -13,14 +13,14 @@ import {
   where,
   writeBatch,
 } from 'firebase/firestore';
-import { signInWithPopup, signOut, User } from 'firebase/auth';
+import { signInWithCustomToken, User } from 'firebase/auth';
 import {
   auth,
   db,
-  googleProvider,
   handleFirestoreError,
   OperationType,
 } from '../lib/firebase';
+import { getTelegramAuthEndpoint } from '../config/hub';
 import {
   EquippedMap,
   GameGenre,
@@ -134,13 +134,43 @@ function buildLeaderboardPayload(
   return base;
 }
 
-export async function signInCloudWithGoogle(): Promise<User> {
-  const result = await signInWithPopup(auth, googleProvider);
-  return result.user;
-}
+export async function authenticateWithTelegramInitData(
+  initData: string,
+): Promise<{ user: User | null; status: 'authenticated' | 'endpoint_unavailable' | 'rejected' }> {
+  const endpoint = getTelegramAuthEndpoint();
+  if (!endpoint || !initData) {
+    return { user: null, status: 'endpoint_unavailable' };
+  }
 
-export async function signOutCloud(): Promise<void> {
-  await signOut(auth);
+  try {
+    const response = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ initData }),
+    });
+
+    if (response.status === 404 || response.status === 405) {
+      return { user: null, status: 'endpoint_unavailable' };
+    }
+    if (!response.ok) {
+      return { user: null, status: 'rejected' };
+    }
+
+    const contentType = response.headers.get('content-type') || '';
+    if (!contentType.includes('application/json')) {
+      return { user: null, status: 'endpoint_unavailable' };
+    }
+
+    const payload = (await response.json()) as { customToken?: unknown };
+    if (typeof payload.customToken !== 'string' || payload.customToken.length < 20) {
+      return { user: null, status: 'rejected' };
+    }
+
+    const cred = await signInWithCustomToken(auth, payload.customToken);
+    return { user: cred.user, status: 'authenticated' };
+  } catch {
+    return { user: null, status: 'endpoint_unavailable' };
+  }
 }
 
 export async function hydrateOrBootstrapCloudProfile(

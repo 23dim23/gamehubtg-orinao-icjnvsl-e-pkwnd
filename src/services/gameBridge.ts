@@ -3,12 +3,14 @@ import {
   BridgeMessage,
   SessionFinishPayload,
 } from '../types';
+import { HUB_ORIGIN } from '../config/hub';
 
 export const PROTOCOL_VERSION = 'HUB_BRIDGE_V1' as const;
 
 export const BRIDGE_CONFIG = {
   ALLOWED_ORIGINS: [
     typeof window !== 'undefined' ? window.location.origin : 'http://localhost:3000',
+    HUB_ORIGIN,
     'https://games.nexusplay.app',
     'https://cdn.nexusplay.app',
   ],
