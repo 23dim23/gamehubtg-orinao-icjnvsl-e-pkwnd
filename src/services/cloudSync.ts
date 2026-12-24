@@ -200,24 +200,83 @@ export async function fetchCloudLeaderboard(scope: LeaderboardScope): Promise<Le
   return [];
 }
 
+export interface SharedCatalogResponse {
+  customGames: GameRecord[];
+  urlOverrides: Record<string, string>;
+}
+
+export async function fetchCloudGames(): Promise<SharedCatalogResponse | null> {
+  const base = getApiBase();
+  try {
+    const response = await fetch(`${base}/api/games`, { method: 'GET' });
+    const contentType = response.headers.get('content-type') || '';
+    if (!response.ok || !contentType.includes('application/json')) {
+      return null;
+    }
+    const data = (await response.json()) as Partial<SharedCatalogResponse>;
+    if (!Array.isArray(data.customGames)) {
+      return null;
+    }
+    return {
+      customGames: data.customGames,
+      urlOverrides: data.urlOverrides && typeof data.urlOverrides === 'object' ? data.urlOverrides : {},
+    };
+  } catch {
+    return null;
+  }
+}
+
 export async function postCloudGameLink(
-  game: Pick<GameRecord, 'game_id' | 'title' | 'genre' | 'entry_url'>,
+  game: Pick<GameRecord, 'game_id' | 'title' | 'description' | 'genre' | 'entry_url'>,
   isCustom: boolean,
-): Promise<void> {
-  await apiFetch('/api/game-links', {
+): Promise<{ ok: boolean; error?: string; catalog?: SharedCatalogResponse }> {
+  const res = await apiFetch<{
+    ok: boolean;
+    error?: string;
+    customGames?: GameRecord[];
+    urlOverrides?: Record<string, string>;
+  }>('/api/game-links', {
     method: 'POST',
     body: {
       gameId: game.game_id,
       title: game.title,
+      description: game.description,
       genre: game.genre,
       entryUrl: game.entry_url,
       isCustom,
     },
   });
+  if (res.ok && Array.isArray(res.data?.customGames)) {
+    return {
+      ok: true,
+      catalog: {
+        customGames: res.data.customGames,
+        urlOverrides: res.data.urlOverrides || {},
+      },
+    };
+  }
+  return { ok: res.ok, error: res.error };
 }
 
-export async function deleteCloudGameLink(gameId: string): Promise<void> {
-  await apiFetch(`/api/game-links/${encodeURIComponent(gameId)}`, {
+export async function deleteCloudGameLink(
+  gameId: string,
+): Promise<{ ok: boolean; error?: string; catalog?: SharedCatalogResponse }> {
+  const res = await apiFetch<{
+    ok: boolean;
+    error?: string;
+    customGames?: GameRecord[];
+    urlOverrides?: Record<string, string>;
+  }>(`/api/game-links/${encodeURIComponent(gameId)}`, {
     method: 'DELETE',
   });
+  if (res.ok && Array.isArray(res.data?.customGames)) {
+    return {
+      ok: true,
+      catalog: {
+        customGames: res.data.customGames,
+        urlOverrides: res.data.urlOverrides || {},
+      },
+    };
+  }
+  return { ok: res.ok, error: res.error };
 }

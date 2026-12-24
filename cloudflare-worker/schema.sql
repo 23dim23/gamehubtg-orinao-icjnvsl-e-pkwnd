@@ -90,8 +90,27 @@ CREATE TABLE IF NOT EXISTS game_links (
   FOREIGN KEY (telegram_id) REFERENCES users (telegram_id) ON DELETE CASCADE
 );
 
+CREATE TABLE IF NOT EXISTS catalog_games (
+  game_id TEXT PRIMARY KEY,
+  title TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  genre TEXT NOT NULL DEFAULT 'arcade',
+  entry_url TEXT NOT NULL,
+  is_custom INTEGER NOT NULL DEFAULT 1,
+  created_by INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS app_meta (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_users_xp ON users (xp DESC);
 CREATE INDEX IF NOT EXISTS idx_users_best_neighbor ON users (best_neighbor DESC);
 CREATE INDEX IF NOT EXISTS idx_users_best_g2048 ON users (best_g2048 DESC);
 CREATE INDEX IF NOT EXISTS idx_transactions_user ON transactions (telegram_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_sessions_user ON game_sessions (telegram_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_catalog_games_created ON catalog_games (created_at ASC);

@@ -157,16 +157,62 @@ const SCHEMA_STATEMENTS = [
     updated_at TEXT NOT NULL,
     PRIMARY KEY (telegram_id, game_id)
   )`,
+  `CREATE TABLE IF NOT EXISTS catalog_games (
+    game_id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    genre TEXT NOT NULL DEFAULT 'arcade',
+    entry_url TEXT NOT NULL,
+    is_custom INTEGER NOT NULL DEFAULT 1,
+    created_by INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS app_meta (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  )`,
   `CREATE INDEX IF NOT EXISTS idx_users_xp ON users (xp DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_users_best_neighbor ON users (best_neighbor DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_users_best_g2048 ON users (best_g2048 DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_transactions_user ON transactions (telegram_id, created_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_catalog_games_created ON catalog_games (created_at ASC)`,
 ];
 
 async function ensureSchema(db) {
   if (schemaReady) return;
   await db.batch(SCHEMA_STATEMENTS.map((sql) => db.prepare(sql)));
+  // One-time migration of legacy per-user game_links into shared catalog_games
+  const migrated = await db
+    .prepare("SELECT value FROM app_meta WHERE key = 'migrated_game_links_v1'")
+    .first();
+  if (!migrated) {
+    await db.batch([
+      db.prepare(
+        `INSERT OR IGNORE INTO catalog_games (game_id, title, description, genre, entry_url, is_custom, created_by, created_at, updated_at)
+         SELECT game_id, title, '', genre, entry_url, is_custom, telegram_id, created_at, updated_at
+         FROM game_links
+         WHERE entry_url != ''
+         ORDER BY updated_at ASC`,
+      ),
+      db
+        .prepare("INSERT OR REPLACE INTO app_meta (key, value, updated_at) VALUES ('migrated_game_links_v1', '1', ?)")
+        .bind(new Date().toISOString()),
+    ]);
+  }
   schemaReady = true;
+}
+
+function isGameAdmin(env, telegramId) {
+  const raw = typeof env.ADMIN_TELEGRAM_IDS === 'string' ? env.ADMIN_TELEGRAM_IDS.trim() : '';
+  if (!raw) return true;
+  const allowed = raw
+    .split(',')
+    .map((s) => Number(s.trim()))
+    .filter((n) => Number.isSafeInteger(n) && n > 0);
+  if (allowed.length === 0) return true;
+  return allowed.includes(Number(telegramId));
 }
 
 function resolveAllowedOrigin(request) {
@@ -455,28 +501,10 @@ async function grantAchievementInternal(db, telegramId, achievementId, sourceGam
   };
 }
 
-async function loadHydrationSnapshot(db, telegramId) {
-  const [userRow, invRes, achRes, txRes, linksRes] = await Promise.all([
-    db.prepare('SELECT * FROM users WHERE telegram_id = ?').bind(telegramId).first(),
-    db
-      .prepare('SELECT item_id, quantity, acquired_at FROM inventory WHERE telegram_id = ? AND quantity > 0 LIMIT 100')
-      .bind(telegramId)
-      .all(),
-    db
-      .prepare('SELECT achievement_id, source_game_id, unlocked_at FROM achievements WHERE telegram_id = ? LIMIT 100')
-      .bind(telegramId)
-      .all(),
-    db
-      .prepare(
-        'SELECT id, type, title, amount_coins, amount_stars, item_id, game_id, created_at FROM transactions WHERE telegram_id = ? ORDER BY created_at DESC LIMIT 30',
-      )
-      .bind(telegramId)
-      .all(),
-    db
-      .prepare('SELECT game_id, title, genre, entry_url, is_custom FROM game_links WHERE telegram_id = ? LIMIT 50')
-      .bind(telegramId)
-      .all(),
-  ]);
+async function loadSharedCatalog(db) {
+  const linksRes = await db
+    .prepare('SELECT game_id, title, description, genre, entry_url, is_custom FROM catalog_games ORDER BY created_at ASC LIMIT 50')
+    .all();
 
   const urlOverrides = {};
   const customGames = [];
@@ -485,10 +513,13 @@ async function loadHydrationSnapshot(db, telegramId) {
   for (const l of linksRes.results || []) {
     if (l.is_custom) {
       const g = genreLabels[l.genre] ? l.genre : 'arcade';
+      const desc = typeof l.description === 'string' && l.description.trim()
+        ? l.description.trim()
+        : 'Внешняя игра, подключенная в общий каталог хаба.';
       customGames.push({
         game_id: String(l.game_id),
         title: String(l.title),
-        description: 'Внешняя игра, синхронизированная через Cloudflare D1.',
+        description: desc,
         genre: g,
         genre_label: genreLabels[g],
         entry_url: String(l.entry_url || ''),
@@ -505,6 +536,31 @@ async function loadHydrationSnapshot(db, telegramId) {
       urlOverrides[String(l.game_id)] = String(l.entry_url);
     }
   }
+
+  return { urlOverrides, customGames };
+}
+
+async function loadHydrationSnapshot(db, telegramId) {
+  const [userRow, invRes, achRes, txRes, catalog] = await Promise.all([
+    db.prepare('SELECT * FROM users WHERE telegram_id = ?').bind(telegramId).first(),
+    db
+      .prepare('SELECT item_id, quantity, acquired_at FROM inventory WHERE telegram_id = ? AND quantity > 0 LIMIT 100')
+      .bind(telegramId)
+      .all(),
+    db
+      .prepare('SELECT achievement_id, source_game_id, unlocked_at FROM achievements WHERE telegram_id = ? LIMIT 100')
+      .bind(telegramId)
+      .all(),
+    db
+      .prepare(
+        'SELECT id, type, title, amount_coins, amount_stars, item_id, game_id, created_at FROM transactions WHERE telegram_id = ? ORDER BY created_at DESC LIMIT 30',
+      )
+      .bind(telegramId)
+      .all(),
+    loadSharedCatalog(db),
+  ]);
+
+  const { urlOverrides, customGames } = catalog;
 
   return {
     profilePatch: {
@@ -571,6 +627,20 @@ async function handleApi(request, env, allowedOrigin) {
   if (!env.DB) {
     return jsonResponse({ error: 'db_not_configured' }, 503, allowedOrigin);
   }
+
+  const url = new URL(request.url);
+  const path = url.pathname;
+  const method = request.method;
+  const db = env.DB;
+
+  await ensureSchema(db);
+
+  // Public read-only shared game catalog (works even outside Telegram)
+  if (method === 'GET' && path === '/api/games') {
+    const catalog = await loadSharedCatalog(db);
+    return jsonResponse(catalog, 200, allowedOrigin);
+  }
+
   if (!env.TELEGRAM_BOT_TOKEN) {
     return jsonResponse({ error: 'bot_token_not_configured' }, 503, allowedOrigin);
   }
@@ -581,13 +651,7 @@ async function handleApi(request, env, allowedOrigin) {
     return jsonResponse({ error: auth.error }, 401, allowedOrigin);
   }
 
-  const url = new URL(request.url);
-  const path = url.pathname;
-  const method = request.method;
-  const db = env.DB;
   const tgUser = auth.user;
-
-  await ensureSchema(db);
   await ensureUser(db, tgUser);
 
   // GET /api/me
@@ -1089,8 +1153,11 @@ async function handleApi(request, env, allowedOrigin) {
     return jsonResponse({ entries }, 200, allowedOrigin);
   }
 
-  // POST /api/game-links
+  // POST /api/game-links (shared global catalog)
   if (method === 'POST' && path === '/api/game-links') {
+    if (!isGameAdmin(env, tgUser.id)) {
+      return jsonResponse({ ok: false, error: 'Недостаточно прав для изменения каталога' }, 403, allowedOrigin);
+    }
     const parsed = await readJsonBody(request);
     if (!parsed.ok) return jsonResponse({ error: parsed.error }, parsed.status, allowedOrigin);
     const gameId = String(parsed.data.gameId || '');
@@ -1103,32 +1170,50 @@ async function handleApi(request, env, allowedOrigin) {
     }
     const isCustom = Boolean(parsed.data.isCustom);
     if (!entryUrl && !isCustom) {
-      await db.prepare('DELETE FROM game_links WHERE telegram_id = ? AND game_id = ?').bind(tgUser.id, gameId).run();
-      return jsonResponse({ ok: true }, 200, allowedOrigin);
+      await db.batch([
+        db.prepare('DELETE FROM catalog_games WHERE game_id = ?').bind(gameId),
+        db.prepare('DELETE FROM game_links WHERE game_id = ?').bind(gameId),
+      ]);
+      const catalog = await loadSharedCatalog(db);
+      return jsonResponse({ ok: true, ...catalog }, 200, allowedOrigin);
     }
     const genre = ['stealth', 'puzzle', 'arcade'].includes(parsed.data.genre) ? parsed.data.genre : 'arcade';
     const title = sanitizeText(parsed.data.title, 80, gameId);
+    const description = sanitizeText(parsed.data.description, 280, '');
     const nowIso = new Date().toISOString();
     await db
       .prepare(
-        `INSERT INTO game_links (telegram_id, game_id, title, genre, entry_url, is_custom, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT (telegram_id, game_id) DO UPDATE
-         SET title = excluded.title, genre = excluded.genre, entry_url = excluded.entry_url, updated_at = excluded.updated_at`,
+        `INSERT INTO catalog_games (game_id, title, description, genre, entry_url, is_custom, created_by, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (game_id) DO UPDATE
+         SET title = excluded.title,
+             description = excluded.description,
+             genre = excluded.genre,
+             entry_url = excluded.entry_url,
+             is_custom = excluded.is_custom,
+             updated_at = excluded.updated_at`,
       )
-      .bind(tgUser.id, gameId, title, genre, entryUrl, isCustom ? 1 : 0, nowIso, nowIso)
+      .bind(gameId, title, description, genre, entryUrl, isCustom ? 1 : 0, tgUser.id, nowIso, nowIso)
       .run();
-    return jsonResponse({ ok: true }, 200, allowedOrigin);
+    const catalog = await loadSharedCatalog(db);
+    return jsonResponse({ ok: true, ...catalog }, 200, allowedOrigin);
   }
 
-  // DELETE /api/game-links/:gameId
+  // DELETE /api/game-links/:gameId (shared global catalog)
   if (method === 'DELETE' && path.startsWith('/api/game-links/')) {
+    if (!isGameAdmin(env, tgUser.id)) {
+      return jsonResponse({ ok: false, error: 'Недостаточно прав для удаления из каталога' }, 403, allowedOrigin);
+    }
     const gameId = path.slice('/api/game-links/'.length);
     if (!ID_REGEX.test(gameId)) {
       return jsonResponse({ ok: false, error: 'invalid_game_id' }, 400, allowedOrigin);
     }
-    await db.prepare('DELETE FROM game_links WHERE telegram_id = ? AND game_id = ?').bind(tgUser.id, gameId).run();
-    return jsonResponse({ ok: true }, 200, allowedOrigin);
+    await db.batch([
+      db.prepare('DELETE FROM catalog_games WHERE game_id = ?').bind(gameId),
+      db.prepare('DELETE FROM game_links WHERE game_id = ?').bind(gameId),
+    ]);
+    const catalog = await loadSharedCatalog(db);
+    return jsonResponse({ ok: true, ...catalog }, 200, allowedOrigin);
   }
 
   return jsonResponse({ error: 'not_found' }, 404, allowedOrigin);

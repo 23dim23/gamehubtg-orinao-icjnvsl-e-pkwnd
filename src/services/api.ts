@@ -204,6 +204,12 @@ class HubApiService {
     this.syncRuntimePreferences();
   }
 
+  public applyCloudCatalog(customGames: GameRecord[], urlOverrides: Record<string, string>): void {
+    this.db.custom_games = customGames.map((g) => ({ ...g }));
+    this.db.game_url_overrides = { ...urlOverrides };
+    this.saveDatabase();
+  }
+
   private loadDatabase(): MockDatabaseSchema {
     try {
       const raw = localStorage.getItem(DB_STORAGE_KEY);
@@ -332,7 +338,11 @@ class HubApiService {
     }
   }
 
-  public updateGameEntryUrl(gameId: string, rawUrl: string): { ok: boolean; error?: string; games: GameRecord[] } {
+  public updateGameEntryUrl(
+    gameId: string,
+    rawUrl: string,
+    onCloudResult?: (res: { ok: boolean; error?: string; games: GameRecord[] }) => void,
+  ): { ok: boolean; error?: string; games: GameRecord[] } {
     const check = this.validateGameUrl(rawUrl);
     if (!check.ok) {
       return { ok: false, error: check.error, games: this.getGames() };
@@ -353,18 +363,30 @@ class HubApiService {
     if (this.cloudActive) {
       const target = this.getGameById(gameId);
       if (target) {
-        postCloudGameLink(target, target.game_id.startsWith('ext_')).catch(() => {});
+        postCloudGameLink(target, target.game_id.startsWith('ext_'))
+          .then((res) => {
+            if (res.ok && res.catalog) {
+              this.applyCloudCatalog(res.catalog.customGames, res.catalog.urlOverrides);
+            }
+            onCloudResult?.({ ok: res.ok, error: res.error, games: this.getGames() });
+          })
+          .catch(() => {
+            onCloudResult?.({ ok: false, error: 'network_error', games: this.getGames() });
+          });
       }
     }
     return { ok: true, games: this.getGames() };
   }
 
-  public addCustomGame(input: {
-    title: string;
-    description: string;
-    genre: Exclude<GameGenre, 'all' | 'coming_soon'>;
-    entryUrl: string;
-  }): { ok: boolean; error?: string; game?: GameRecord; games: GameRecord[] } {
+  public addCustomGame(
+    input: {
+      title: string;
+      description: string;
+      genre: Exclude<GameGenre, 'all' | 'coming_soon'>;
+      entryUrl: string;
+    },
+    onCloudResult?: (res: { ok: boolean; error?: string; games: GameRecord[] }) => void,
+  ): { ok: boolean; error?: string; game?: GameRecord; games: GameRecord[] } {
     const title = input.title.trim();
     if (!title) {
       return { ok: false, error: 'Введите название игры', games: this.getGames() };
@@ -397,16 +419,37 @@ class HubApiService {
     this.db.custom_games = [...(this.db.custom_games || []), newGame];
     this.saveDatabase();
     if (this.cloudActive) {
-      postCloudGameLink(newGame, true).catch(() => {});
+      postCloudGameLink(newGame, true)
+        .then((res) => {
+          if (res.ok && res.catalog) {
+            this.applyCloudCatalog(res.catalog.customGames, res.catalog.urlOverrides);
+          }
+          onCloudResult?.({ ok: res.ok, error: res.error, games: this.getGames() });
+        })
+        .catch(() => {
+          onCloudResult?.({ ok: false, error: 'network_error', games: this.getGames() });
+        });
     }
     return { ok: true, game: newGame, games: this.getGames() };
   }
 
-  public removeCustomGame(gameId: string): GameRecord[] {
+  public removeCustomGame(
+    gameId: string,
+    onCloudResult?: (res: { ok: boolean; error?: string; games: GameRecord[] }) => void,
+  ): GameRecord[] {
     this.db.custom_games = (this.db.custom_games || []).filter((g) => g.game_id !== gameId);
     this.saveDatabase();
     if (this.cloudActive) {
-      deleteCloudGameLink(gameId).catch(() => {});
+      deleteCloudGameLink(gameId)
+        .then((res) => {
+          if (res.ok && res.catalog) {
+            this.applyCloudCatalog(res.catalog.customGames, res.catalog.urlOverrides);
+          }
+          onCloudResult?.({ ok: res.ok, error: res.error, games: this.getGames() });
+        })
+        .catch(() => {
+          onCloudResult?.({ ok: false, error: 'network_error', games: this.getGames() });
+        });
     }
     return this.getGames();
   }

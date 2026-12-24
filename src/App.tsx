@@ -21,6 +21,7 @@ import { apiService } from './services/api';
 import { FRAME_CLASS_MAP } from './data/shop';
 import {
   CloudStatus,
+  fetchCloudGames,
   fetchCloudLeaderboard,
   fetchCloudMe,
 } from './services/cloudSync';
@@ -140,6 +141,12 @@ export default function App() {
         } else {
           apiService.setCloudActive(false);
           setCloudLeaderboard(null);
+          // Even outside Telegram, pull the shared read-only game catalog from D1
+          const sharedCatalog = await fetchCloudGames();
+          if (sharedCatalog) {
+            apiService.applyCloudCatalog(sharedCatalog.customGames, sharedCatalog.urlOverrides);
+            setGames(apiService.getGames());
+          }
           if (showFeedback) {
             const msgMap: Record<CloudStatus, [string, string]> = {
               connected: ['Синхронизация активна', `Telegram ID ${user.id}`],
@@ -389,9 +396,32 @@ export default function App() {
     [pushToast, refreshAllState],
   );
 
+  const handleGameCatalogCloudResult = useCallback(
+    (res: { ok: boolean; error?: string; games: GameRecord[] }) => {
+      setGames(res.games);
+      if (!res.ok) {
+        pushToast({
+          title: 'Не сохранено в облако',
+          subtitle: res.error || 'Проверьте связь с Cloudflare D1',
+          kind: 'error',
+        });
+      }
+    },
+    [pushToast],
+  );
+
   const handleSaveGameUrl = (gameId: string, url: string) => {
-    const res = apiService.updateGameEntryUrl(gameId, url);
-    if (res.ok) setGames(res.games);
+    const res = apiService.updateGameEntryUrl(gameId, url, handleGameCatalogCloudResult);
+    if (res.ok) {
+      setGames(res.games);
+      if (cloudStatus !== 'connected') {
+        pushToast({
+          title: 'Сохранено только локально',
+          subtitle: 'Откройте хаб в Telegram, чтобы обновить общий каталог',
+          kind: 'warning',
+        });
+      }
+    }
     return res;
   };
 
@@ -401,13 +431,22 @@ export default function App() {
     genre: Exclude<GameGenre, 'all' | 'coming_soon'>;
     entryUrl: string;
   }) => {
-    const res = apiService.addCustomGame(input);
-    if (res.ok) setGames(res.games);
+    const res = apiService.addCustomGame(input, handleGameCatalogCloudResult);
+    if (res.ok) {
+      setGames(res.games);
+      if (cloudStatus !== 'connected') {
+        pushToast({
+          title: 'Игра сохранена только на этом устройстве',
+          subtitle: 'Добавьте её из Telegram, чтобы видели все устройства',
+          kind: 'warning',
+        });
+      }
+    }
     return res;
   };
 
   const handleRemoveCustomGame = (gameId: string) => {
-    setGames(apiService.removeCustomGame(gameId));
+    setGames(apiService.removeCustomGame(gameId, handleGameCatalogCloudResult));
   };
 
   const handleRequestExitGame = (hasActiveSession: boolean) => {
