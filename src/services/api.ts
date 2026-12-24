@@ -27,13 +27,17 @@ import { initTelegramWebApp, setHapticsEnabled } from './telegram';
 import { setSoundEnabled } from './sound';
 import {
   CloudHydrationSnapshot,
-  pushGameLink,
-  pushInventoryItem,
-  pushProfileAndLeaderboard,
-  pushSessionAudit,
-  pushTransaction,
-  pushUnlockedAchievement,
-  removeGameLink,
+  deleteCloudGameLink,
+  patchCloudSettings,
+  postCloudBuyCoins,
+  postCloudBuyStars,
+  postCloudDailyClaim,
+  postCloudEquip,
+  postCloudFinishSession,
+  postCloudGameLink,
+  postCloudHeartbeat,
+  postCloudStartSession,
+  postCloudUnlockAchievement,
 } from './cloudSync';
 
 const DB_STORAGE_KEY = 'nexus_play_db_v1';
@@ -164,8 +168,10 @@ function createInitialDatabase(tgUser: TelegramUserInfo): MockDatabaseSchema {
 class HubApiService {
   private db: MockDatabaseSchema;
   private tgUser: TelegramUserInfo;
-  private cloudUid: string | null = null;
-  private profileSyncTimer: number | null = null;
+  private cloudActive = false;
+  private onCloudSnapshot: ((snapshot: CloudHydrationSnapshot) => void) | null = null;
+  private cloudSessionMap = new Map<string, string>();
+  private cloudSessionPromises = new Map<string, Promise<string | null>>();
 
   constructor() {
     this.tgUser = initTelegramWebApp();
@@ -173,12 +179,18 @@ class HubApiService {
     this.syncRuntimePreferences();
   }
 
-  public setCloudUid(uid: string | null): void {
-    this.cloudUid = uid;
+  public setCloudActive(active: boolean): void {
+    this.cloudActive = active;
   }
 
-  public getCloudUid(): string | null {
-    return this.cloudUid;
+  public setCloudSnapshotListener(cb: ((snapshot: CloudHydrationSnapshot) => void) | null): void {
+    this.onCloudSnapshot = cb;
+  }
+
+  private emitCloudSnapshot(snapshot: CloudHydrationSnapshot | null): void {
+    if (!snapshot) return;
+    this.applyCloudSnapshot(snapshot);
+    this.onCloudSnapshot?.(snapshot);
   }
 
   public getDailyRaw(): { current_day: number; last_claim_date: string | null } {
@@ -206,37 +218,13 @@ class HubApiService {
     };
     this.db.user_equipped[uid] = { ...snapshot.equipped };
     this.db.daily_bonus[uid] = { ...snapshot.daily };
-    if (snapshot.inventory.length > 0) {
-      this.db.user_inventory[uid] = snapshot.inventory;
-    }
+    this.db.user_inventory[uid] = snapshot.inventory;
     this.db.user_achievements[uid] = snapshot.achievements;
-    if (snapshot.transactions.length > 0) {
-      this.db.transactions[uid] = snapshot.transactions;
-    }
-    this.db.game_url_overrides = { ...this.db.game_url_overrides, ...snapshot.urlOverrides };
-    if (snapshot.customGames.length > 0) {
-      this.db.custom_games = snapshot.customGames;
-    }
+    this.db.transactions[uid] = snapshot.transactions;
+    this.db.game_url_overrides = { ...snapshot.urlOverrides };
+    this.db.custom_games = snapshot.customGames;
     this.saveDatabase();
     this.syncRuntimePreferences();
-  }
-
-  private scheduleCloudProfileSync(): void {
-    const uid = this.cloudUid;
-    if (!uid) return;
-    if (this.profileSyncTimer !== null) {
-      window.clearTimeout(this.profileSyncTimer);
-    }
-    this.profileSyncTimer = window.setTimeout(() => {
-      this.profileSyncTimer = null;
-      if (!this.cloudUid) return;
-      pushProfileAndLeaderboard(
-        this.cloudUid,
-        this.getProfile(),
-        this.getEquipped(),
-        this.getDailyRaw(),
-      ).catch(() => {});
-    }, 350);
   }
 
   private loadDatabase(): MockDatabaseSchema {
@@ -311,9 +299,6 @@ class HubApiService {
       created_at: new Date().toISOString(),
     };
     this.db.transactions[uid] = [entry, ...list].slice(0, 35);
-    if (this.cloudUid) {
-      pushTransaction(this.cloudUid, entry).catch(() => {});
-    }
   }
 
   private recalculateLevel(xp: number): number {
@@ -388,10 +373,10 @@ class HubApiService {
       }
     }
     this.saveDatabase();
-    if (this.cloudUid) {
+    if (this.cloudActive) {
       const target = this.getGameById(gameId);
       if (target) {
-        pushGameLink(this.cloudUid, target, target.game_id.startsWith('ext_')).catch(() => {});
+        postCloudGameLink(target, target.game_id.startsWith('ext_')).catch(() => {});
       }
     }
     return { ok: true, games: this.getGames() };
@@ -434,8 +419,8 @@ class HubApiService {
     };
     this.db.custom_games = [...(this.db.custom_games || []), newGame];
     this.saveDatabase();
-    if (this.cloudUid) {
-      pushGameLink(this.cloudUid, newGame, true).catch(() => {});
+    if (this.cloudActive) {
+      postCloudGameLink(newGame, true).catch(() => {});
     }
     return { ok: true, game: newGame, games: this.getGames() };
   }
@@ -443,8 +428,8 @@ class HubApiService {
   public removeCustomGame(gameId: string): GameRecord[] {
     this.db.custom_games = (this.db.custom_games || []).filter((g) => g.game_id !== gameId);
     this.saveDatabase();
-    if (this.cloudUid) {
-      removeGameLink(this.cloudUid, gameId).catch(() => {});
+    if (this.cloudActive) {
+      deleteCloudGameLink(gameId).catch(() => {});
     }
     return this.getGames();
   }
@@ -492,9 +477,10 @@ class HubApiService {
     });
 
     this.saveDatabase();
-    if (this.cloudUid) {
-      pushUnlockedAchievement(this.cloudUid, def.achievement_id, sourceGameId || def.game_id).catch(() => {});
-      this.scheduleCloudProfileSync();
+    if (this.cloudActive) {
+      postCloudUnlockAchievement(def.achievement_id, sourceGameId || def.game_id)
+        .then((snap) => this.emitCloudSnapshot(snap))
+        .catch(() => {});
     }
     return { unlocked: true, achievement: { ...def }, user: this.getProfile() };
   }
@@ -534,7 +520,9 @@ class HubApiService {
     user.settings = { ...user.settings, ...patch };
     this.saveDatabase();
     this.syncRuntimePreferences();
-    this.scheduleCloudProfileSync();
+    if (this.cloudActive) {
+      patchCloudSettings(patch).catch(() => {});
+    }
     return { ...user.settings };
   }
 
@@ -576,8 +564,13 @@ class HubApiService {
     });
 
     this.saveDatabase();
-    this.scheduleCloudProfileSync();
-    this.unlockAchievement('hub_daily_fan', 'hub');
+    if (this.cloudActive) {
+      postCloudDailyClaim()
+        .then((snap) => this.emitCloudSnapshot(snap))
+        .catch(() => {});
+    } else {
+      this.unlockAchievement('hub_daily_fan', 'hub');
+    }
     return {
       ok: true,
       coins: reward.coins,
@@ -606,6 +599,17 @@ class HubApiService {
     };
     this.db.game_sessions[token] = session;
     this.saveDatabase();
+    if (this.cloudActive) {
+      const p = postCloudStartSession(gameId)
+        .then((serverToken) => {
+          if (serverToken) {
+            this.cloudSessionMap.set(token, serverToken);
+          }
+          return serverToken;
+        })
+        .catch(() => null);
+      this.cloudSessionPromises.set(token, p);
+    }
     return { ...session };
   }
 
@@ -617,6 +621,12 @@ class HubApiService {
     session.last_heartbeat_at = Date.now();
     session.heartbeat_count += 1;
     this.saveDatabase();
+    if (this.cloudActive) {
+      const serverToken = this.cloudSessionMap.get(sessionToken);
+      if (serverToken) {
+        postCloudHeartbeat(serverToken).catch(() => {});
+      }
+    }
     return {
       ok: true,
       heartbeatCount: session.heartbeat_count,
@@ -709,10 +719,11 @@ class HubApiService {
         game_id: session.game_id,
       });
       this.saveDatabase();
-      if (this.cloudUid) {
-        pushSessionAudit(this.cloudUid, sessionToken, session.game_id, 'rejected', cleanScore, reportedDuration).catch(() => {});
+      if (this.cloudActive) {
+        this.forwardFinishToCloud(sessionToken, cleanScore, payload.result, Math.round(reportedDuration), payload.telemetry);
+      } else {
+        this.unlockAchievement('hub_anticheat_guard', session.game_id);
       }
-      this.unlockAchievement('hub_anticheat_guard', session.game_id);
       return {
         accepted: false,
         rejectReason: `${firstFail?.name}: ${firstFail?.detail}`,
@@ -795,22 +806,15 @@ class HubApiService {
     }
 
     this.saveDatabase();
-    if (this.cloudUid) {
-      pushSessionAudit(
-        this.cloudUid,
-        sessionToken,
-        session.game_id,
-        session.status === 'aborted' ? 'aborted' : 'completed',
-        cleanScore,
-        reportedDuration,
-      ).catch(() => {});
-      this.scheduleCloudProfileSync();
-    }
-    if (payload.result === 'win') {
-      this.unlockAchievement('hub_first_win', session.game_id);
-    }
-    if (session.game_id === 'g2048' && cleanScore >= 1024) {
-      this.unlockAchievement('g2048_gold_tile', 'g2048');
+    if (this.cloudActive) {
+      this.forwardFinishToCloud(sessionToken, cleanScore, payload.result, Math.round(reportedDuration), payload.telemetry);
+    } else {
+      if (payload.result === 'win') {
+        this.unlockAchievement('hub_first_win', session.game_id);
+      }
+      if (session.game_id === 'g2048' && cleanScore >= 1024) {
+        this.unlockAchievement('g2048_gold_tile', 'g2048');
+      }
     }
 
     return {
@@ -908,10 +912,10 @@ class HubApiService {
     });
 
     this.saveDatabase();
-    if (this.cloudUid) {
-      const updated = inv.find((i) => i.item_id === item.item_id);
-      pushInventoryItem(this.cloudUid, item.item_id, updated?.quantity || 1).catch(() => {});
-      this.scheduleCloudProfileSync();
+    if (this.cloudActive) {
+      postCloudBuyCoins(item.item_id)
+        .then((snap) => this.emitCloudSnapshot(snap))
+        .catch(() => {});
     }
     return { ok: true, item: { ...item }, user: this.getProfile() };
   }
@@ -971,12 +975,10 @@ class HubApiService {
     });
 
     this.saveDatabase();
-    if (this.cloudUid) {
-      if (item.slot !== 'stars_pack') {
-        const updated = inv.find((i) => i.item_id === item.item_id);
-        pushInventoryItem(this.cloudUid, item.item_id, updated?.quantity || 1).catch(() => {});
-      }
-      this.scheduleCloudProfileSync();
+    if (this.cloudActive) {
+      postCloudBuyStars(item.item_id)
+        .then((snap) => this.emitCloudSnapshot(snap))
+        .catch(() => {});
     }
     return {
       ok: true,
@@ -1013,11 +1015,47 @@ class HubApiService {
     equipped[slot] = itemId;
     this.db.user_equipped[uid] = equipped;
     this.saveDatabase();
-    this.scheduleCloudProfileSync();
-    if (itemId !== 'frame_graphite' && itemId !== 'skin_classic_sneak') {
+    if (this.cloudActive) {
+      postCloudEquip(slot, itemId)
+        .then((snap) => this.emitCloudSnapshot(snap))
+        .catch(() => {});
+    } else if (itemId !== 'frame_graphite' && itemId !== 'skin_classic_sneak') {
       this.unlockAchievement('hub_style_icon', 'hub');
     }
     return { ok: true, equipped: { ...equipped } };
+  }
+
+  private forwardFinishToCloud(
+    localToken: string,
+    score: number,
+    result: 'win' | 'loss' | 'abort',
+    durationSec: number,
+    telemetry?: Record<string, unknown>,
+  ): void {
+    const resolveToken = async (): Promise<string | null> => {
+      const immediate = this.cloudSessionMap.get(localToken);
+      if (immediate) return immediate;
+      const pending = this.cloudSessionPromises.get(localToken);
+      return pending ? await pending : null;
+    };
+
+    resolveToken()
+      .then((serverToken) => {
+        if (!serverToken) return null;
+        return postCloudFinishSession({
+          sessionToken: serverToken,
+          score,
+          result,
+          durationSec,
+          telemetry,
+        });
+      })
+      .then((snap) => this.emitCloudSnapshot(snap))
+      .catch(() => {})
+      .finally(() => {
+        this.cloudSessionMap.delete(localToken);
+        this.cloudSessionPromises.delete(localToken);
+      });
   }
 
   public resetAllData(): UserProfile {

@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { onAuthStateChanged, User } from 'firebase/auth';
 import {
   AchievementRecord,
   DailyBonusState,
@@ -20,14 +19,12 @@ import {
 } from './types';
 import { apiService } from './services/api';
 import { FRAME_CLASS_MAP } from './data/shop';
-import { auth, testConnection } from './lib/firebase';
 import {
-  authenticateWithTelegramInitData,
+  CloudStatus,
   fetchCloudLeaderboard,
-  hydrateOrBootstrapCloudProfile,
+  fetchCloudMe,
 } from './services/cloudSync';
 import {
-  getTelegramInitData,
   hapticImpact,
   hapticNotification,
   hapticSelection,
@@ -83,15 +80,11 @@ export default function App() {
   const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
   const [toasts, setToasts] = useState<HubToast[]>([]);
 
-  const [cloudUser, setCloudUser] = useState<User | null>(null);
+  const [cloudStatus, setCloudStatus] = useState<CloudStatus>('local_browser');
   const [cloudSyncing, setCloudSyncing] = useState(false);
-  const [cloudAuthState, setCloudAuthState] = useState<
-    'idle' | 'connected' | 'local_browser' | 'awaiting_endpoint' | 'rejected'
-  >('idle');
   const [cloudLeaderboard, setCloudLeaderboard] = useState<LeaderboardEntry[] | null>(null);
 
   const purchaseSeqRef = useRef(0);
-  const autoAuthAttemptedRef = useRef(false);
   const [pendingPurchaseOutcome, setPendingPurchaseOutcome] = useState<{
     seq: number;
     granted: boolean;
@@ -127,104 +120,59 @@ export default function App() {
     [equipped],
   );
 
-  const syncWithCloudAccount = useCallback(
-    async (fbUser: User) => {
+  const syncWithCloudflareD1 = useCallback(
+    async (showFeedback = false) => {
       setCloudSyncing(true);
       try {
-        const snapshot = await hydrateOrBootstrapCloudProfile(
-          fbUser.uid,
-          apiService.getProfile(),
-          apiService.getEquipped(),
-          apiService.getDailyRaw(),
-          apiService.getInventory(),
-          apiService.getUnlockedAchievements(),
-        );
-        apiService.setCloudUid(fbUser.uid);
-        if (snapshot) {
-          apiService.applyCloudSnapshot(snapshot);
+        const result = await fetchCloudMe();
+        setCloudStatus(result.status);
+        if (result.status === 'connected' && result.snapshot) {
+          apiService.setCloudActive(true);
+          apiService.applyCloudSnapshot(result.snapshot);
           refreshAllState();
+          if (showFeedback) {
+            pushToast({
+              title: 'Облако синхронизировано',
+              subtitle: `Telegram ID ${user.id} · Cloudflare D1`,
+              kind: 'success',
+            });
+          }
+        } else {
+          apiService.setCloudActive(false);
+          setCloudLeaderboard(null);
+          if (showFeedback) {
+            const msgMap: Record<CloudStatus, [string, string]> = {
+              connected: ['Синхронизация активна', `Telegram ID ${user.id}`],
+              local_browser: ['Открыто вне Telegram', 'В браузере используется локальное сохранение'],
+              not_configured: ['Ожидается привязка D1', 'Добавьте базу DB и TELEGRAM_BOT_TOKEN в Cloudflare'],
+              unauthorized: ['Ошибка проверки Telegram', 'Продолжаем работу локально'],
+              unavailable: ['Нет связи с сервером', 'Попробуйте чуть позже'],
+            };
+            const [title, subtitle] = msgMap[result.status];
+            pushToast({ title, subtitle, kind: result.status === 'local_browser' ? 'info' : 'warning' });
+          }
         }
-      } catch {
-        pushToast({
-          title: 'Не удалось загрузить облачный профиль',
-          subtitle: 'Продолжаем работать локально',
-          kind: 'warning',
-        });
       } finally {
         setCloudSyncing(false);
       }
     },
-    [pushToast, refreshAllState],
+    [pushToast, refreshAllState, user.id],
   );
 
-  const runTelegramCloudAuth = useCallback(async (showFeedback = false) => {
-    const initData = getTelegramInitData();
-    if (!initData) {
-      setCloudAuthState('local_browser');
-      if (showFeedback) {
-        pushToast({
-          title: 'Открыто вне Telegram',
-          subtitle: 'В браузере используется локальное сохранение',
-          kind: 'info',
-        });
-      }
-      return;
-    }
-
-    setCloudSyncing(true);
-    const result = await authenticateWithTelegramInitData(initData);
-    if (result.status === 'authenticated' && result.user) {
-      setCloudAuthState('connected');
-      if (showFeedback) {
-        pushToast({
-          title: 'Синхронизация активна',
-          subtitle: `Telegram ID ${user.id}`,
-          kind: 'success',
-        });
-      }
-      return;
-    }
-
-    setCloudSyncing(false);
-    setCloudAuthState(result.status === 'rejected' ? 'rejected' : 'awaiting_endpoint');
-    if (showFeedback) {
-      pushToast({
-        title:
-          result.status === 'rejected'
-            ? 'Не удалось проверить подпись Telegram'
-            : 'Сервер входа еще не настроен',
-        subtitle:
-          result.status === 'rejected'
-            ? 'Продолжаем работу локально'
-            : 'Добавьте обработчик /api/auth/telegram на Worker',
-        kind: 'warning',
-      });
-    }
-  }, [pushToast, user.id]);
-
-  // Startup Firestore connectivity check + silent Telegram ID auth gate
+  // Wire authoritative Cloudflare D1 snapshots back into React state + silent boot sync
   useEffect(() => {
-    testConnection().catch(() => {});
-    const unsubscribe = onAuthStateChanged(auth, (fbUser) => {
-      setCloudUser(fbUser);
-      if (fbUser) {
-        setCloudAuthState('connected');
-        syncWithCloudAccount(fbUser).catch(() => {});
-      } else {
-        apiService.setCloudUid(null);
-        setCloudLeaderboard(null);
-        if (!autoAuthAttemptedRef.current) {
-          autoAuthAttemptedRef.current = true;
-          runTelegramCloudAuth(false).catch(() => {});
-        }
-      }
+    apiService.setCloudSnapshotListener(() => {
+      refreshAllState();
     });
-    return unsubscribe;
-  }, [runTelegramCloudAuth, syncWithCloudAccount]);
+    syncWithCloudflareD1(false).catch(() => {});
+    return () => {
+      apiService.setCloudSnapshotListener(null);
+    };
+  }, [refreshAllState, syncWithCloudflareD1]);
 
-  // Fetch bounded cloud leaderboard when tab is open and user is authenticated
+  // Fetch bounded cloud leaderboard from D1 when tab is open and connected
   useEffect(() => {
-    if (activeTab !== 'leaderboard' || !cloudUser) return;
+    if (activeTab !== 'leaderboard' || cloudStatus !== 'connected') return;
     let cancelled = false;
     fetchCloudLeaderboard(leaderboardScope)
       .then((rows) => {
@@ -238,38 +186,37 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [activeTab, cloudUser, leaderboardScope, user.stats.xp]);
+  }, [activeTab, cloudStatus, leaderboardScope, user.stats.xp]);
 
   const handleCloudRefresh = () => {
-    if (cloudUser) {
-      syncWithCloudAccount(cloudUser).catch(() => {});
-    } else {
-      runTelegramCloudAuth(true).catch(() => {});
-    }
+    syncWithCloudflareD1(true).catch(() => {});
   };
 
   const cloudStatusNote = useMemo(() => {
-    if (cloudUser && cloudAuthState === 'connected') {
-      return `Telegram ID ${user.id} · данные в Firestore`;
+    if (cloudStatus === 'connected') {
+      return `Telegram ID ${user.id} · Cloudflare D1`;
     }
-    if (cloudAuthState === 'awaiting_endpoint') {
-      return `ID ${user.id} · подключите /api/auth/telegram на Worker`;
+    if (cloudStatus === 'not_configured') {
+      return `ID ${user.id} · ждёт базу D1 и токен бота`;
     }
-    if (cloudAuthState === 'rejected') {
-      return `ID ${user.id} · ошибка проверки initData, локальный режим`;
+    if (cloudStatus === 'unauthorized') {
+      return `ID ${user.id} · ошибка подписи Telegram`;
     }
-    return `ID ${user.id} · локальное сохранение до запуска в Telegram`;
-  }, [cloudAuthState, cloudUser, user.id]);
+    if (cloudStatus === 'unavailable') {
+      return `ID ${user.id} · нет связи, локальный режим`;
+    }
+    return `ID ${user.id} · локальный режим (вне Telegram)`;
+  }, [cloudStatus, user.id]);
 
   const leaderboardData = useMemo(() => {
     const local = apiService.getLeaderboard(leaderboardScope);
-    if (!cloudUser || !cloudLeaderboard || cloudLeaderboard.length === 0) {
+    if (cloudStatus !== 'connected' || !cloudLeaderboard || cloudLeaderboard.length === 0) {
       return local;
     }
     const current = cloudLeaderboard.find((e) => e.is_current_user) || local.currentUser;
     return { entries: cloudLeaderboard, currentUser: current };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cloudLeaderboard, cloudUser, leaderboardScope, user.stats.xp, user.stats.best_scores, equipped.hub_frame]);
+  }, [cloudLeaderboard, cloudStatus, leaderboardScope, user.stats.xp, user.stats.best_scores, equipped.hub_frame]);
 
   const handleTabChange = (tab: TabId) => {
     hapticSelection();
@@ -541,7 +488,7 @@ export default function App() {
               scope={leaderboardScope}
               entries={leaderboardData.entries}
               currentUser={leaderboardData.currentUser}
-              isCloudLive={Boolean(cloudUser && cloudLeaderboard && cloudLeaderboard.length > 0)}
+              isCloudLive={Boolean(cloudStatus === 'connected' && cloudLeaderboard && cloudLeaderboard.length > 0)}
               onScopeChange={(scope) => {
                 hapticSelection();
                 soundFx.tap();
@@ -561,7 +508,7 @@ export default function App() {
               unlockedAchievements={unlockedAchievements}
               connectedGamesCount={games.filter((g) => Boolean(g.entry_url.trim())).length}
               transactions={transactions}
-              cloudConnected={Boolean(cloudUser)}
+              cloudConnected={cloudStatus === 'connected'}
               cloudStatusNote={cloudStatusNote}
               cloudSyncing={cloudSyncing}
               onCloudRefresh={handleCloudRefresh}

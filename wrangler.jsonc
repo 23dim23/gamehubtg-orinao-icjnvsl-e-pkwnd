@@ -9,5 +9,12 @@
     "run_worker_first": [
       "/api/*"
     ]
-  }
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "nexus-play-db",
+      "database_id": "45e946c2-9b79-44c6-8d03-e0b73a2ddec6"
+    }
+  ]
 }
