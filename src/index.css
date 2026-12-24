@@ -22,7 +22,7 @@
     background-color: #07090E;
     color: #F3F6FA;
     font-family: var(--font-sans);
-    overscroll-behavior-y: none;
+    overscroll-behavior: none;
     -webkit-tap-highlight-color: transparent;
   }
 

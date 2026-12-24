@@ -84,20 +84,17 @@ function createInitialUser(tgUser: TelegramUserInfo): UserProfile {
     username: tgUser.username,
     avatar_url: tgUser.photo_url || APP_ASSETS.avatarPlayer,
     is_telegram_env: tgUser.is_telegram_env,
-    coins: 680,
-    stars: 260,
-    level: 3,
+    coins: 0,
+    stars: 0,
+    level: 1,
     stats: {
-      games_played: 12,
-      games_won: 9,
-      total_coins_earned: 1420,
-      xp: 1840,
-      streak_days: 3,
-      best_scores: {
-        neighbor: 3120,
-        g2048: 4096,
-      },
-      referrals_count: 2,
+      games_played: 0,
+      games_won: 0,
+      total_coins_earned: 0,
+      xp: 0,
+      streak_days: 0,
+      best_scores: {},
+      referrals_count: 0,
     },
     settings: {
       sound_enabled: true,
@@ -121,43 +118,23 @@ function createInitialDatabase(tgUser: TelegramUserInfo): MockDatabaseSchema {
     items: SHOP_ITEMS.map((i) => ({ ...i })),
     user_inventory: {
       [uid]: [
-        { item_id: 'skin_classic_sneak', quantity: 1, acquired_at: new Date().toISOString() },
         { item_id: 'frame_graphite', quantity: 1, acquired_at: new Date().toISOString() },
-        { item_id: 'frame_electric_cyan', quantity: 1, acquired_at: new Date().toISOString() },
       ],
     },
     user_equipped: {
       [uid]: {
-        neighbor_skin: 'skin_classic_sneak',
-        hub_frame: 'frame_electric_cyan',
+        hub_frame: 'frame_graphite',
       },
     },
     user_achievements: {
       [uid]: [],
     },
     transactions: {
-      [uid]: [
-        {
-          id: generateId('tx'),
-          type: 'game_reward',
-          title: 'Как достать соседа · Победа',
-          amount_coins: 190,
-          game_id: 'neighbor',
-          created_at: new Date(Date.now() - 1000 * 60 * 48).toISOString(),
-        },
-        {
-          id: generateId('tx'),
-          type: 'shop_coins',
-          title: 'Рамка «Импульс»',
-          amount_coins: -300,
-          item_id: 'frame_electric_cyan',
-          created_at: new Date(Date.now() - 1000 * 60 * 60 * 6).toISOString(),
-        },
-      ],
+      [uid]: [],
     },
     daily_bonus: {
       [uid]: {
-        current_day: 4,
+        current_day: 1,
         last_claim_date: null,
       },
     },

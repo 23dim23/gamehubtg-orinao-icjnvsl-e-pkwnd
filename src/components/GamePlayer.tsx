@@ -31,7 +31,12 @@ import {
 import { apiService } from '../services/api';
 import { GameBridgeController, PROTOCOL_VERSION } from '../services/gameBridge';
 import { GameCover } from './GameCover';
-import { hapticImpact, hapticNotification } from '../services/telegram';
+import {
+  hapticImpact,
+  hapticNotification,
+  setClosingConfirmation,
+  setVerticalSwipesEnabled,
+} from '../services/telegram';
 import { soundFx } from '../services/sound';
 
 interface GamePlayerProps {
@@ -205,6 +210,16 @@ export function GamePlayer({
       bridgeRef.current = null;
     };
   }, [appendLog, finishFromBridge, game.entry_url, game.game_id, game.title, onAchievementUnlocked, onRequestPurchase, onUserSync]);
+
+  // Keep Telegram Mini App firmly locked against accidental pull-to-close during gameplay
+  useEffect(() => {
+    setVerticalSwipesEnabled(false);
+    setClosingConfirmation(true);
+    return () => {
+      setClosingConfirmation(false);
+      setVerticalSwipesEnabled(false);
+    };
+  }, []);
 
   // Re-attach iframe ref whenever mode switches
   useEffect(() => {
@@ -387,8 +402,8 @@ export function GamePlayer({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-center bg-[#07090E]/95 animate-fade-in">
-      <div className="relative w-full max-w-[440px] h-full flex flex-col bg-[#0B0E14] border-x border-[rgba(0,210,255,0.12)] overflow-hidden">
+    <div className="fixed inset-0 z-50 flex justify-center bg-[#07090E]/95 animate-fade-in overscroll-none">
+      <div className="relative w-full max-w-[440px] h-full flex flex-col bg-[#0B0E14] border-x border-[rgba(0,210,255,0.12)] overflow-hidden overscroll-none">
         {/* Top Control Bar */}
         <div className="shrink-0 flex items-center justify-between gap-2 px-3 h-[52px] bg-[#0B0E14] border-b border-[rgba(0,210,255,0.14)] pt-safe">
           <button
@@ -452,7 +467,11 @@ export function GamePlayer({
         </div>
 
         {/* Main Viewport */}
-        <div className="relative flex-1 min-h-0 flex flex-col overflow-y-auto">
+        <div
+          className={`relative flex-1 min-h-0 flex flex-col overscroll-none ${
+            mode === 'iframe' && hasExternalUrl ? 'overflow-hidden touch-none' : 'overflow-y-auto'
+          }`}
+        >
           {mode === 'iframe' && hasExternalUrl ? (
             <>
               <iframe
@@ -460,7 +479,7 @@ export function GamePlayer({
                 src={game.entry_url}
                 title={game.title}
                 sandbox="allow-scripts allow-same-origin allow-forms"
-                className="w-full h-full border-0 bg-[#0B0E14]"
+                className="w-full h-full border-0 bg-[#0B0E14] touch-none overscroll-none"
               />
               {liveInspectorOpen && (
                 <div className="absolute inset-x-2 bottom-2 max-h-[45%] rounded-2xl nexus-surface-glass border border-[#00D2FF]/35 flex flex-col overflow-hidden shadow-2xl">

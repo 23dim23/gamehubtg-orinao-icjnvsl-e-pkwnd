@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
-import { Clock, Play, Users } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { Clock, Gamepad2, ShieldCheck, Trophy, Wallet } from 'lucide-react';
 import { GameGenre, GameRecord } from '../types';
 import { GameCover } from '../components/GameCover';
 
@@ -11,44 +11,37 @@ interface CatalogPageProps {
 
 const GENRE_FILTERS: { id: GameGenre; label: string }[] = [
   { id: 'all', label: 'Все' },
-  { id: 'stealth', label: 'Стелс' },
   { id: 'puzzle', label: 'Головоломки' },
   { id: 'arcade', label: 'Аркады' },
-  { id: 'coming_soon', label: 'Скоро' },
+  { id: 'stealth', label: 'Стелс' },
+];
+
+const HUB_HIGHLIGHTS = [
+  {
+    icon: Wallet,
+    title: 'Единый баланс',
+    subtitle: 'Монеты и скины сразу во всех играх',
+    accent: 'text-[#F5B942]',
+    bg: 'bg-[#F5B942]/12',
+  },
+  {
+    icon: ShieldCheck,
+    title: 'Вход по Telegram ID',
+    subtitle: 'Без паролей и лишних регистраций',
+    accent: 'text-[#00D2FF]',
+    bg: 'bg-[#00D2FF]/12',
+  },
+  {
+    icon: Trophy,
+    title: 'Общий рейтинг',
+    subtitle: 'Рекорды, XP и достижения в одном месте',
+    accent: 'text-[#60A5FA]',
+    bg: 'bg-[#2563EB]/18',
+  },
 ];
 
 export function CatalogPage({ games, onPlayGame, onNotifyComingSoon }: CatalogPageProps) {
   const [selectedGenre, setSelectedGenre] = useState<GameGenre>('all');
-  const [onlineJitter, setOnlineJitter] = useState<Record<string, number>>({});
-
-  // Subtle live online fluctuation for active games
-  useEffect(() => {
-    const timer = window.setInterval(() => {
-      setOnlineJitter((prev) => {
-        const next = { ...prev };
-        for (const g of games) {
-          if (g.status === 'active') {
-            const delta = Math.floor(Math.random() * 19) - 9;
-            next[g.game_id] = Math.max(-45, Math.min(85, (prev[g.game_id] || 0) + delta));
-          }
-        }
-        return next;
-      });
-    }, 3600);
-    return () => window.clearInterval(timer);
-  }, [games]);
-
-  const featuredGame = useMemo(
-    () => games.find((g) => g.is_featured) || games[0],
-    [games],
-  );
-
-  const totalOnline = useMemo(() => {
-    return games.reduce((sum, g) => {
-      if (g.status !== 'active') return sum;
-      return sum + Math.max(0, g.online_count + (onlineJitter[g.game_id] || 0));
-    }, 0);
-  }, [games, onlineJitter]);
 
   const filteredGames = useMemo(() => {
     if (selectedGenre === 'all') return games;
@@ -60,7 +53,7 @@ export function CatalogPage({ games, onPlayGame, onNotifyComingSoon }: CatalogPa
 
   return (
     <div className="px-3.5 pt-3.5 pb-6 space-y-5">
-      {/* Brand Row & Live Online */}
+      {/* Brand Row */}
       <div className="flex items-end justify-between gap-3">
         <div>
           <h1
@@ -74,152 +67,156 @@ export function CatalogPage({ games, onPlayGame, onNotifyComingSoon }: CatalogPa
           </p>
         </div>
 
-        <div className="flex items-center gap-1.5 text-[12px] text-[#8A94A6] shrink-0">
-          <Users className="w-3.5 h-3.5 text-[#00D2FF]" />
-          <span className="font-mono font-semibold text-[#F3F6FA] tabular-nums">
-            {totalOnline.toLocaleString('ru-RU')}
-          </span>
-          <span>онлайн</span>
+        <div className="text-[11.5px] font-mono text-[#8A94A6] shrink-0">
+          Игр: {games.length}
         </div>
       </div>
 
-      {/* Featured Hero Banner */}
-      {featuredGame && (
-        <section
-          aria-label="Флагманская игра"
-          className="relative rounded-2xl overflow-hidden nexus-card h-[212px] shadow-xl shadow-black/35"
-        >
-          <GameCover game={featuredGame} variant="hero" />
-          <div className="absolute inset-0 bg-gradient-to-t from-[#0B0E14] via-[#0B0E14]/55 to-transparent" />
-          <div className="absolute inset-x-4 bottom-4 space-y-2.5">
-            <div className="space-y-1">
-              <div className="flex items-center gap-2 text-[11.5px] font-medium text-[#F5B942]">
-                <span>{featuredGame.badge || 'Хит'}</span>
-                <span className="text-white/30" aria-hidden="true">·</span>
-                <span className="text-[#00D2FF] font-mono tabular-nums">
-                  {(featuredGame.online_count + (onlineJitter[featuredGame.game_id] || 0)).toLocaleString('ru-RU')} в игре
-                </span>
-              </div>
-              <h2
-                className="text-[19px] font-bold text-[#F3F6FA] leading-tight text-balance"
-                style={{ fontFamily: 'var(--font-display)' }}
-              >
-                {featuredGame.title}
-              </h2>
-              <p className="text-[12px] text-[#C8D0DD] line-clamp-2 max-w-[92%] leading-snug">
-                {featuredGame.description}
-              </p>
-            </div>
+      {/* Platform Advantages Placeholder Banner */}
+      <section
+        aria-label="Преимущества NEXUS PLAY"
+        className="relative rounded-2xl overflow-hidden border border-[rgba(0,210,255,0.22)] bg-[#141923] p-4 shadow-xl shadow-black/35"
+      >
+        <div
+          className="pointer-events-none absolute -top-12 -right-12 w-44 h-44 rounded-full bg-[#00D2FF]/15 blur-3xl"
+          aria-hidden="true"
+        />
+        <div
+          className="pointer-events-none absolute -bottom-14 -left-10 w-40 h-40 rounded-full bg-[#2563EB]/18 blur-3xl"
+          aria-hidden="true"
+        />
 
-            <div className="flex items-center gap-3 pt-0.5">
-              <button
-                type="button"
-                onClick={() => onPlayGame(featuredGame)}
-                className="flex items-center justify-center gap-2 h-11 px-6 rounded-xl nexus-btn-primary text-[13.5px] font-semibold whitespace-nowrap shrink-0"
-              >
-                <Play className="w-4 h-4 fill-current" />
-                <span>Играть</span>
-              </button>
-              <span className="text-[11.5px] text-[#8A94A6] font-mono">
-                v{featuredGame.version} · {featuredGame.genre_label}
-              </span>
+        <div className="relative space-y-3.5">
+          <div className="space-y-1">
+            <div className="text-[11px] font-mono uppercase tracking-[0.12em] text-[#00D2FF]">
+              Игровой хаб
             </div>
+            <h2
+              className="text-[18px] font-bold text-[#F3F6FA] leading-tight text-balance"
+              style={{ fontFamily: 'var(--font-display)' }}
+            >
+              Один хаб — все игры
+            </h2>
           </div>
-        </section>
-      )}
+
+          <div className="space-y-2">
+            {HUB_HIGHLIGHTS.map((item) => {
+              const Icon = item.icon;
+              return (
+                <div key={item.title} className="flex items-center gap-3">
+                  <div
+                    className={`w-8 h-8 rounded-xl ${item.bg} ${item.accent} flex items-center justify-center shrink-0`}
+                  >
+                    <Icon className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-[13px] font-semibold text-[#F3F6FA] leading-tight">
+                      {item.title}
+                    </div>
+                    <div className="text-[11.5px] text-[#8A94A6] leading-snug">
+                      {item.subtitle}
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </section>
 
       {/* Genre Filter Tabs */}
-      <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar -mx-3.5 px-3.5 pb-0.5">
-        {GENRE_FILTERS.map((filter) => {
-          const active = selectedGenre === filter.id;
-          return (
-            <button
-              key={filter.id}
-              type="button"
-              onClick={() => setSelectedGenre(filter.id)}
-              className={`h-9 px-3.5 rounded-xl text-[12.5px] font-medium whitespace-nowrap shrink-0 transition-colors border ${
-                active
-                  ? 'bg-[#00D2FF]/15 text-[#00D2FF] border-[#00D2FF]/45'
-                  : 'bg-[#141923] text-[#8A94A6] border-transparent hover:text-[#F3F6FA]'
-              }`}
-            >
-              {filter.label}
-            </button>
-          );
-        })}
-      </div>
+      {games.length > 1 && (
+        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar -mx-3.5 px-3.5 pb-0.5">
+          {GENRE_FILTERS.map((filter) => {
+            const active = selectedGenre === filter.id;
+            return (
+              <button
+                key={filter.id}
+                type="button"
+                onClick={() => setSelectedGenre(filter.id)}
+                className={`h-9 px-3.5 rounded-xl text-[12.5px] font-medium whitespace-nowrap shrink-0 transition-colors border ${
+                  active
+                    ? 'bg-[#00D2FF]/15 text-[#00D2FF] border-[#00D2FF]/45'
+                    : 'bg-[#141923] text-[#8A94A6] border-transparent hover:text-[#F3F6FA]'
+                }`}
+              >
+                {filter.label}
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       {/* Game Grid (2 Columns) */}
-      <section aria-label="Каталог игр" className="grid grid-cols-2 gap-3">
-        {filteredGames.map((game) => {
-          const isComingSoon = game.status === 'coming_soon';
-          const liveCount = Math.max(0, game.online_count + (onlineJitter[game.game_id] || 0));
+      {filteredGames.length > 0 ? (
+        <section aria-label="Каталог игр" className="grid grid-cols-2 gap-3">
+          {filteredGames.map((game) => {
+            const isComingSoon = game.status === 'coming_soon';
 
-          return (
-            <button
-              key={game.game_id}
-              type="button"
-              onClick={() => (isComingSoon ? onNotifyComingSoon(game) : onPlayGame(game))}
-              className="group text-left rounded-2xl overflow-hidden nexus-card nexus-card-hover flex flex-col focus-visible:outline-2 focus-visible:outline-[#00D2FF]"
-            >
-              <div className="relative w-full aspect-square overflow-hidden bg-[#0F131C]">
-                <GameCover game={game} variant="card" />
-                <div
-                  className={`absolute inset-0 bg-gradient-to-t from-[#141923] via-transparent to-transparent ${
-                    isComingSoon ? 'opacity-90' : 'opacity-70'
-                  }`}
-                />
-                {isComingSoon && (
-                  <div className="absolute inset-0 bg-[#0B0E14]/45 flex items-center justify-center">
-                    <span className="flex items-center gap-1.5 text-[11.5px] font-semibold text-[#F3F6FA] bg-[#0B0E14]/85 px-3 py-1.5 rounded-lg border border-white/15">
-                      <Clock className="w-3.5 h-3.5 text-[#F5B942]" />
-                      Скоро
+            return (
+              <button
+                key={game.game_id}
+                type="button"
+                onClick={() => (isComingSoon ? onNotifyComingSoon(game) : onPlayGame(game))}
+                className="group text-left rounded-2xl overflow-hidden nexus-card nexus-card-hover flex flex-col focus-visible:outline-2 focus-visible:outline-[#00D2FF]"
+              >
+                <div className="relative w-full aspect-square overflow-hidden bg-[#0F131C]">
+                  <GameCover game={game} variant="card" />
+                  <div
+                    className={`absolute inset-0 bg-gradient-to-t from-[#141923] via-transparent to-transparent ${
+                      isComingSoon ? 'opacity-90' : 'opacity-70'
+                    }`}
+                  />
+                  {isComingSoon && (
+                    <div className="absolute inset-0 bg-[#0B0E14]/45 flex items-center justify-center">
+                      <span className="flex items-center gap-1.5 text-[11.5px] font-semibold text-[#F3F6FA] bg-[#0B0E14]/85 px-3 py-1.5 rounded-lg border border-white/15">
+                        <Clock className="w-3.5 h-3.5 text-[#F5B942]" />
+                        Скоро
+                      </span>
+                    </div>
+                  )}
+                </div>
+
+                <div className="p-2.5 flex-1 flex flex-col justify-between gap-1.5 w-full">
+                  <div className="space-y-0.5">
+                    <div className="text-[13.5px] font-semibold text-[#F3F6FA] leading-snug line-clamp-1">
+                      {game.title}
+                    </div>
+                    <div className="flex items-center gap-1.5 text-[11px] text-[#8A94A6]">
+                      <span>{game.genre_label}</span>
+                    </div>
+                  </div>
+
+                  <div className="pt-1 flex items-center justify-between text-[11.5px]">
+                    <span
+                      className={
+                        isComingSoon
+                          ? 'text-[#8A94A6] font-medium'
+                          : 'text-[#00D2FF] font-semibold'
+                      }
+                    >
+                      {isComingSoon ? 'В разработке' : 'Играть'}
                     </span>
-                  </div>
-                )}
-              </div>
-
-              <div className="p-2.5 flex-1 flex flex-col justify-between gap-1.5 w-full">
-                <div className="space-y-0.5">
-                  <div className="text-[13.5px] font-semibold text-[#F3F6FA] leading-snug line-clamp-1">
-                    {game.title}
-                  </div>
-                  <div className="flex items-center gap-1.5 text-[11px] text-[#8A94A6]">
-                    <span>{game.genre_label}</span>
                     {!isComingSoon && (
-                      <>
-                        <span aria-hidden="true">·</span>
-                        <span className="font-mono tabular-nums text-[#00D2FF]">
-                          {liveCount.toLocaleString('ru-RU')}
-                        </span>
-                      </>
+                      <span className="font-mono text-[10.5px] text-[#8A94A6]">v{game.version}</span>
                     )}
                   </div>
                 </div>
-
-                <div className="pt-1 flex items-center justify-between text-[11.5px]">
-                  <span
-                    className={
-                      isComingSoon
-                        ? 'text-[#8A94A6] font-medium'
-                        : 'text-[#00D2FF] font-semibold'
-                    }
-                  >
-                    {isComingSoon ? 'В разработке' : 'Играть'}
-                  </span>
-                  {!isComingSoon && (
-                    <span className="font-mono text-[10.5px] text-[#8A94A6]">v{game.version}</span>
-                  )}
-                </div>
-              </div>
-            </button>
-          );
-        })}
-      </section>
-
-      {filteredGames.length === 0 && (
-        <div className="py-10 text-center text-[13px] text-[#8A94A6]">
-          В этой категории пока нет игр.
+              </button>
+            );
+          })}
+        </section>
+      ) : (
+        <div className="nexus-card rounded-2xl p-7 text-center space-y-2">
+          <div className="w-11 h-11 mx-auto rounded-2xl bg-[#00D2FF]/12 text-[#00D2FF] flex items-center justify-center">
+            <Gamepad2 className="w-5 h-5" />
+          </div>
+          <div className="text-[14px] font-semibold text-[#F3F6FA]">
+            Пока нет подключённых игр
+          </div>
+          <p className="text-[12px] text-[#8A94A6] leading-snug">
+            Добавь первую игру через Профиль → Подключение игр и SDK.
+          </p>
         </div>
       )}
     </div>

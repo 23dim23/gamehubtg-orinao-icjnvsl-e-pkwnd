@@ -20,6 +20,10 @@ interface TelegramWebAppInstance {
   };
   ready?: () => void;
   expand?: () => void;
+  disableVerticalSwipes?: () => void;
+  enableVerticalSwipes?: () => void;
+  enableClosingConfirmation?: () => void;
+  disableClosingConfirmation?: () => void;
   setHeaderColor?: (color: string) => void;
   setBackgroundColor?: (color: string) => void;
   HapticFeedback?: TelegramHapticFeedback;
@@ -57,6 +61,7 @@ export function initTelegramWebApp(): TelegramUserInfo {
     try {
       tg.ready?.();
       tg.expand?.();
+      tg.disableVerticalSwipes?.();
       tg.setHeaderColor?.('#0B0E14');
       tg.setBackgroundColor?.('#0B0E14');
     } catch {
@@ -107,6 +112,34 @@ export function hapticSelection(): void {
     getWebApp()?.HapticFeedback?.selectionChanged?.();
   } catch {
     // Ignore unsupported platform calls
+  }
+}
+
+export function setVerticalSwipesEnabled(enabled: boolean): void {
+  try {
+    const tg = getWebApp();
+    if (!tg) return;
+    if (enabled) {
+      tg.enableVerticalSwipes?.();
+    } else {
+      tg.disableVerticalSwipes?.();
+    }
+  } catch {
+    // Older Telegram clients ignore this call
+  }
+}
+
+export function setClosingConfirmation(enabled: boolean): void {
+  try {
+    const tg = getWebApp();
+    if (!tg) return;
+    if (enabled) {
+      tg.enableClosingConfirmation?.();
+    } else {
+      tg.disableClosingConfirmation?.();
+    }
+  } catch {
+    // Older Telegram clients ignore this call
   }
 }
 

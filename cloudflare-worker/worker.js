@@ -85,8 +85,8 @@ const SCHEMA_STATEMENTS = [
     first_name TEXT NOT NULL DEFAULT 'Игрок',
     username TEXT NOT NULL DEFAULT 'player',
     avatar_url TEXT NOT NULL DEFAULT '',
-    coins INTEGER NOT NULL DEFAULT 680 CHECK (coins >= 0),
-    stars INTEGER NOT NULL DEFAULT 260 CHECK (stars >= 0),
+    coins INTEGER NOT NULL DEFAULT 0 CHECK (coins >= 0),
+    stars INTEGER NOT NULL DEFAULT 0 CHECK (stars >= 0),
     level INTEGER NOT NULL DEFAULT 1 CHECK (level >= 1),
     xp INTEGER NOT NULL DEFAULT 0 CHECK (xp >= 0),
     games_played INTEGER NOT NULL DEFAULT 0 CHECK (games_played >= 0),
@@ -99,7 +99,7 @@ const SCHEMA_STATEMENTS = [
     best_g2048 INTEGER NOT NULL DEFAULT 0 CHECK (best_g2048 >= 0),
     sound_enabled INTEGER NOT NULL DEFAULT 1,
     haptics_enabled INTEGER NOT NULL DEFAULT 1,
-    equipped_frame TEXT NOT NULL DEFAULT 'frame_electric_cyan',
+    equipped_frame TEXT NOT NULL DEFAULT 'frame_graphite',
     equipped_neighbor_skin TEXT NOT NULL DEFAULT 'skin_classic_sneak',
     daily_current_day INTEGER NOT NULL DEFAULT 1 CHECK (daily_current_day BETWEEN 1 AND 7),
     daily_last_claim_date TEXT,
@@ -394,18 +394,12 @@ async function ensureUser(db, tgUser) {
           referral_code, best_neighbor, best_g2048, sound_enabled, haptics_enabled,
           equipped_frame, equipped_neighbor_skin, daily_current_day, daily_last_claim_date,
           created_at, updated_at
-        ) VALUES (?, ?, ?, ?, 680, 260, 1, 0, 0, 0, 0, 0, 0, ?, 0, 0, 1, 1, 'frame_electric_cyan', 'skin_classic_sneak', 1, NULL, ?, ?)`,
+        ) VALUES (?, ?, ?, ?, 0, 0, 1, 0, 0, 0, 0, 0, 0, ?, 0, 0, 1, 1, 'frame_graphite', 'skin_classic_sneak', 1, NULL, ?, ?)`,
       )
       .bind(tgUser.id, tgUser.firstName, tgUser.username, tgUser.avatarUrl, `ref_${tgUser.id}`, nowIso, nowIso),
     db
       .prepare('INSERT OR IGNORE INTO inventory (telegram_id, item_id, quantity, acquired_at) VALUES (?, ?, 1, ?)')
-      .bind(tgUser.id, 'skin_classic_sneak', nowIso),
-    db
-      .prepare('INSERT OR IGNORE INTO inventory (telegram_id, item_id, quantity, acquired_at) VALUES (?, ?, 1, ?)')
       .bind(tgUser.id, 'frame_graphite', nowIso),
-    db
-      .prepare('INSERT OR IGNORE INTO inventory (telegram_id, item_id, quantity, acquired_at) VALUES (?, ?, 1, ?)')
-      .bind(tgUser.id, 'frame_electric_cyan', nowIso),
   ]);
 }
 
@@ -1076,6 +1070,7 @@ async function handleApi(request, env, allowedOrigin) {
       .prepare(
         `SELECT telegram_id, first_name, username, equipped_frame, ${scoreCol} AS score
          FROM users
+         WHERE ${scoreCol} > 0
          ORDER BY ${scoreCol} DESC
          LIMIT 30`,
       )
