@@ -30,15 +30,17 @@ interface GameConnectModalProps {
 const SDK_PROMPT_SNIPPET = `Подключи игру к хабу NEXUS PLAY по протоколу HUB_BRIDGE_V1 (window.parent.postMessage):
 1. Конверт: { protocol: "HUB_BRIDGE_V1", type, requestId, payload }
 2. При старте игры отправь GAME_READY: { gameId, version }
-3. Слушай GAME_INIT от хаба: { sessionToken, gameId, user: { id, username, avatarUrl, equippedSkins }, locale, soundEnabled, theme }
+3. Слушай GAME_INIT от хаба: { sessionToken, gameId, user: { id, username, avatarUrl, equippedSkins }, locale, soundEnabled, theme, gameState }
+   (в gameState лежит сохранённый в облако прогресс игрока или null — восстанови из него уровень, тему, открытые предметы)
 4. Во время игры отправляй:
    - GAME_HEARTBEAT (раз в 15 сек): { sessionToken }
+   - SAVE_GAME_STATE (не чаще раза в 1–2 сек, до 16 КБ JSON): { state: { ... } }
    - GAME_FINISH: { sessionToken, score, result: "win" | "loss", durationSec, telemetry }
    - REQUEST_PURCHASE: { itemId, context }
    - UNLOCK_ACHIEVEMENT: { achievementId }
    - GAME_ERROR: { code, message }
-5. Слушай от хаба: HUB_PAUSE, HUB_RESUME, AUDIO_TOGGLE, PURCHASE_GRANTED, PURCHASE_FAILED, ACHIEVEMENT_UNLOCKED.
-Если игра открыта вне iframe (локально), работай в автономном режиме без ошибок.`;
+5. Слушай от хаба: HUB_PAUSE, HUB_RESUME, AUDIO_TOGGLE, GAME_STATE_SAVED, GAME_STATE_ERROR, PURCHASE_GRANTED, PURCHASE_FAILED, ACHIEVEMENT_UNLOCKED.
+Если игра открыта вне iframe (локально), работай в автономном режиме и дублируй state в localStorage.`;
 
 export function GameConnectModal({
   games,

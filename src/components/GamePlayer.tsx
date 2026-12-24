@@ -124,24 +124,66 @@ export function GamePlayer({
 
   // Initialize bridge controller once per GamePlayer mount
   useEffect(() => {
+    let cancelled = false;
+    const MAX_SAVE_BYTES = 16384;
+    const textEncoder = new TextEncoder();
+    const initialSavePromise = apiService.fetchGameSaveForInit(game.game_id);
+
+    const resolveInitialSave = async (): Promise<Record<string, unknown> | null> => {
+      const timeout = new Promise<Record<string, unknown> | null>((resolve) => {
+        window.setTimeout(() => resolve(apiService.getGameSave(game.game_id)), 1500);
+      });
+      return Promise.race([initialSavePromise, timeout]);
+    };
+
     const controller = new GameBridgeController({
       onLog: appendLog,
-      onGameReady: () => {
+      onGameReady: (msg) => {
         setBridgeReady(true);
         setLastError(null);
-        controller.sendToGame('GAME_INIT', {
-          sessionToken: sessionRef.current.session_token,
-          gameId: game.game_id,
-          user: {
-            id: userRef.current.id,
-            username: userRef.current.username,
-            avatarUrl: userRef.current.avatar_url,
-            equippedSkins: equippedRef.current,
-          },
-          locale: 'ru',
-          soundEnabled: soundRef.current,
-          theme: 'dark',
-        });
+        resolveInitialSave()
+          .then((savedState) => {
+            if (cancelled) return;
+            controller.sendToGame(
+              'GAME_INIT',
+              {
+                sessionToken: sessionRef.current.session_token,
+                gameId: game.game_id,
+                user: {
+                  id: userRef.current.id,
+                  username: userRef.current.username,
+                  avatarUrl: userRef.current.avatar_url,
+                  equippedSkins: equippedRef.current,
+                },
+                locale: 'ru',
+                soundEnabled: soundRef.current,
+                theme: 'dark',
+                gameState: savedState,
+              },
+              msg.requestId,
+            );
+          })
+          .catch(() => {
+            if (cancelled) return;
+            controller.sendToGame(
+              'GAME_INIT',
+              {
+                sessionToken: sessionRef.current.session_token,
+                gameId: game.game_id,
+                user: {
+                  id: userRef.current.id,
+                  username: userRef.current.username,
+                  avatarUrl: userRef.current.avatar_url,
+                  equippedSkins: equippedRef.current,
+                },
+                locale: 'ru',
+                soundEnabled: soundRef.current,
+                theme: 'dark',
+                gameState: null,
+              },
+              msg.requestId,
+            );
+          });
       },
       onGameHeartbeat: () => {
         const res = apiService.sendHeartbeat(sessionRef.current.session_token);
@@ -194,6 +236,62 @@ export function GamePlayer({
           setLastError(res.error);
         }
       },
+      onSaveGameState: (msg) => {
+        const state = msg.payload?.state;
+        if (!state || typeof state !== 'object' || Array.isArray(state)) {
+          controller.sendToGame(
+            'GAME_STATE_ERROR',
+            { reason: 'state должен быть JSON-объектом' },
+            msg.requestId,
+          );
+          return;
+        }
+        let serialized: string;
+        try {
+          serialized = JSON.stringify(state);
+        } catch {
+          controller.sendToGame(
+            'GAME_STATE_ERROR',
+            { reason: 'Не удалось сериализовать state' },
+            msg.requestId,
+          );
+          return;
+        }
+        if (textEncoder.encode(serialized).byteLength > MAX_SAVE_BYTES) {
+          controller.sendToGame(
+            'GAME_STATE_ERROR',
+            { reason: 'Размер state превышает 16 КБ' },
+            msg.requestId,
+          );
+          return;
+        }
+        apiService
+          .saveGameState(game.game_id, state)
+          .then((res) => {
+            if (cancelled) return;
+            if (res.ok) {
+              controller.sendToGame(
+                'GAME_STATE_SAVED',
+                { ok: true, updatedAt: res.updatedAt, synced: res.synced },
+                msg.requestId,
+              );
+            } else {
+              controller.sendToGame(
+                'GAME_STATE_ERROR',
+                { reason: res.error || 'Не удалось сохранить в облако' },
+                msg.requestId,
+              );
+            }
+          })
+          .catch(() => {
+            if (cancelled) return;
+            controller.sendToGame(
+              'GAME_STATE_ERROR',
+              { reason: 'Ошибка сети при сохранении' },
+              msg.requestId,
+            );
+          });
+      },
       onGameError: (msg) => {
         const message = msg.payload.message || 'Неизвестная ошибка игрового клиента';
         setLastError(message);
@@ -206,6 +304,7 @@ export function GamePlayer({
     controller.attachIframe(iframeRef.current, game.entry_url || undefined);
 
     return () => {
+      cancelled = true;
       controller.detach();
       bridgeRef.current = null;
     };

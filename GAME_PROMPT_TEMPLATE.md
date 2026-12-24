@@ -58,15 +58,21 @@
    - `g2048_gold_tile` (для игры `g2048`, 1024+ очков)
    - `hub_first_win` (общая первая победа — хаб открывает сам при победе)
 
-6. **`GAME_ERROR`** — при критической ошибке:
+6. **`SAVE_GAME_STATE`** — облачное сохранение прогресса игры в хаб (уровни, выбранный фон/тема, открытые предметы, настройки):
+   payload: `{ state: { /* любой компактный JSON-объект до 16 КБ */ } }`
+   *Важно:* отправляй только при реальном изменении прогресса (прохождение уровня, смена темы, новый рекорд), не чаще 1 раза в 1–2 секунды, и дублируй в `localStorage` для автономного режима.
+
+7. **`GAME_ERROR`** — при критической ошибке:
    payload: `{ code: "ERROR_CODE", message: "Описание ошибки" }`
 
 ## 5. Сообщения, которые ИГРА слушает ОТ ХАБА
 Проверяй `event.source === window.parent` и `event.data?.protocol === "HUB_BRIDGE_V1"`:
 
 - **`GAME_INIT`** — ответ на `GAME_READY`:
-  `payload`: `{ sessionToken, gameId, user: { id, username, avatarUrl, equippedSkins }, locale, soundEnabled, theme }`
-  Сохрани `sessionToken`, примени `soundEnabled` и проверь `user.equippedSkins` (массив надетых ID скинов/рамок, чтобы отобразить выбранный скин).
+  `payload`: `{ sessionToken, gameId, user: { id, username, avatarUrl, equippedSkins }, locale, soundEnabled, theme, gameState }`
+  Сохрани `sessionToken`, примени `soundEnabled`, проверь `user.equippedSkins` и **если `gameState` не `null`**, восстанови из него прогресс игрока (текущий/открытые уровни, фон/тему, лучший счёт, внутренние настройки).
+- **`GAME_STATE_SAVED`** — `{ ok: true, updatedAt, synced }` — подтверждение, что прогресс сохранён.
+- **`GAME_STATE_ERROR`** — `{ reason }` — ошибка сохранения (можно оставить локальную копию в `localStorage`).
 - **`HUB_PAUSE`** — поставить игру и таймеры на паузу (открылось окно хаба/покупки).
 - **`HUB_RESUME`** — снять паузу.
 - **`AUDIO_TOGGLE`** — `{ soundEnabled: boolean }` — включить/выключить звук в игре.

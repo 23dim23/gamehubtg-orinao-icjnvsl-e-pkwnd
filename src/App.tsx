@@ -82,6 +82,7 @@ export default function App() {
   const [toasts, setToasts] = useState<HubToast[]>([]);
 
   const [cloudStatus, setCloudStatus] = useState<CloudStatus>('local_browser');
+  const [cloudErrorCode, setCloudErrorCode] = useState<string | undefined>(undefined);
   const [cloudSyncing, setCloudSyncing] = useState(false);
   const [cloudLeaderboard, setCloudLeaderboard] = useState<LeaderboardEntry[] | null>(null);
 
@@ -127,6 +128,7 @@ export default function App() {
       try {
         const result = await fetchCloudMe();
         setCloudStatus(result.status);
+        setCloudErrorCode(result.errorCode);
         if (result.status === 'connected' && result.snapshot) {
           apiService.setCloudActive(true);
           apiService.applyCloudSnapshot(result.snapshot);
@@ -148,10 +150,16 @@ export default function App() {
             setGames(apiService.getGames());
           }
           if (showFeedback) {
+            const notConfiguredHint =
+              result.errorCode === 'bot_token_not_configured'
+                ? 'Не найден Runtime-секрет TELEGRAM_BOT_TOKEN в Worker'
+                : result.errorCode === 'db_not_configured'
+                  ? 'Не подключён D1 Binding с именем DB'
+                  : 'Проверьте базу DB и TELEGRAM_BOT_TOKEN в Cloudflare';
             const msgMap: Record<CloudStatus, [string, string]> = {
               connected: ['Синхронизация активна', `Telegram ID ${user.id}`],
               local_browser: ['Открыто вне Telegram', 'В браузере используется локальное сохранение'],
-              not_configured: ['Ожидается привязка D1', 'Добавьте базу DB и TELEGRAM_BOT_TOKEN в Cloudflare'],
+              not_configured: ['Ожидается настройка Cloudflare', notConfiguredHint],
               unauthorized: ['Ошибка проверки Telegram', 'Продолжаем работу локально'],
               unavailable: ['Нет связи с сервером', 'Попробуйте чуть позже'],
             };
@@ -204,6 +212,12 @@ export default function App() {
       return `Telegram ID ${user.id} · Cloudflare D1`;
     }
     if (cloudStatus === 'not_configured') {
+      if (cloudErrorCode === 'bot_token_not_configured') {
+        return `ID ${user.id} · D1 подключена, не виден TELEGRAM_BOT_TOKEN`;
+      }
+      if (cloudErrorCode === 'db_not_configured') {
+        return `ID ${user.id} · не подключена база D1 (DB)`;
+      }
       return `ID ${user.id} · ждёт базу D1 и токен бота`;
     }
     if (cloudStatus === 'unauthorized') {
@@ -213,7 +227,7 @@ export default function App() {
       return `ID ${user.id} · нет связи, локальный режим`;
     }
     return `ID ${user.id} · локальный режим (вне Telegram)`;
-  }, [cloudStatus, user.id]);
+  }, [cloudErrorCode, cloudStatus, user.id]);
 
   const leaderboardData = useMemo(() => {
     const local = apiService.getLeaderboard(leaderboardScope);

@@ -17,7 +17,8 @@ const ALLOWED_ORIGINS = new Set([
   'http://127.0.0.1:3000',
 ]);
 
-const MAX_BODY_BYTES = 16384;
+const MAX_BODY_BYTES = 24576;
+const MAX_GAME_SAVE_BYTES = 16384;
 const MAX_INIT_DATA_AGE_SEC = 86400; // 24 часа
 const MAX_FUTURE_SKEW_SEC = 300; // 5 минут
 const ID_REGEX = /^[a-zA-Z0-9_-]{1,64}$/;
@@ -173,6 +174,13 @@ const SCHEMA_STATEMENTS = [
     value TEXT NOT NULL,
     updated_at TEXT NOT NULL
   )`,
+  `CREATE TABLE IF NOT EXISTS game_saves (
+    telegram_id INTEGER NOT NULL,
+    game_id TEXT NOT NULL,
+    state_json TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (telegram_id, game_id)
+  )`,
   `CREATE INDEX IF NOT EXISTS idx_users_xp ON users (xp DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_users_best_neighbor ON users (best_neighbor DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_users_best_g2048 ON users (best_g2048 DESC)`,
@@ -228,7 +236,7 @@ function resolveAllowedOrigin(request) {
 function buildCorsHeaders(allowedOrigin) {
   const headers = {
     Vary: 'Origin',
-    'Access-Control-Allow-Methods': 'GET, POST, PATCH, DELETE, OPTIONS',
+    'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
     'Access-Control-Allow-Headers': 'Content-Type, X-Telegram-Init-Data',
     'Access-Control-Max-Age': '600',
   };
@@ -1214,6 +1222,69 @@ async function handleApi(request, env, allowedOrigin) {
     ]);
     const catalog = await loadSharedCatalog(db);
     return jsonResponse({ ok: true, ...catalog }, 200, allowedOrigin);
+  }
+
+  // GET /api/game-saves/:gameId (private per-user per-game cloud save)
+  if (method === 'GET' && path.startsWith('/api/game-saves/')) {
+    const gameId = path.slice('/api/game-saves/'.length);
+    if (!ID_REGEX.test(gameId)) {
+      return jsonResponse({ ok: false, error: 'invalid_game_id' }, 400, allowedOrigin);
+    }
+    const row = await db
+      .prepare('SELECT state_json, updated_at FROM game_saves WHERE telegram_id = ? AND game_id = ?')
+      .bind(tgUser.id, gameId)
+      .first();
+    if (!row) {
+      return jsonResponse({ ok: true, gameId, state: null, updatedAt: null }, 200, allowedOrigin);
+    }
+    let state = null;
+    try {
+      const parsedState = JSON.parse(String(row.state_json || 'null'));
+      if (parsedState && typeof parsedState === 'object' && !Array.isArray(parsedState)) {
+        state = parsedState;
+      }
+    } catch {
+      state = null;
+    }
+    return jsonResponse(
+      { ok: true, gameId, state, updatedAt: row.updated_at ? String(row.updated_at) : null },
+      200,
+      allowedOrigin,
+    );
+  }
+
+  // PUT /api/game-saves/:gameId (private per-user per-game cloud save)
+  if (method === 'PUT' && path.startsWith('/api/game-saves/')) {
+    const gameId = path.slice('/api/game-saves/'.length);
+    if (!ID_REGEX.test(gameId)) {
+      return jsonResponse({ ok: false, error: 'invalid_game_id' }, 400, allowedOrigin);
+    }
+    const parsed = await readJsonBody(request);
+    if (!parsed.ok) return jsonResponse({ ok: false, error: parsed.error }, parsed.status, allowedOrigin);
+    const state = parsed.data.state;
+    if (!state || typeof state !== 'object' || Array.isArray(state)) {
+      return jsonResponse({ ok: false, error: 'state must be a JSON object' }, 400, allowedOrigin);
+    }
+    let stateJson;
+    try {
+      stateJson = JSON.stringify(state);
+    } catch {
+      return jsonResponse({ ok: false, error: 'invalid_state_json' }, 400, allowedOrigin);
+    }
+    if (encoder.encode(stateJson).byteLength > MAX_GAME_SAVE_BYTES) {
+      return jsonResponse({ ok: false, error: 'state_too_large' }, 413, allowedOrigin);
+    }
+    const nowIso = new Date().toISOString();
+    await db
+      .prepare(
+        `INSERT INTO game_saves (telegram_id, game_id, state_json, updated_at)
+         VALUES (?, ?, ?, ?)
+         ON CONFLICT (telegram_id, game_id) DO UPDATE
+         SET state_json = excluded.state_json, updated_at = excluded.updated_at`,
+      )
+      .bind(tgUser.id, gameId, stateJson, nowIso)
+      .run();
+    return jsonResponse({ ok: true, gameId, updatedAt: nowIso }, 200, allowedOrigin);
   }
 
   return jsonResponse({ error: 'not_found' }, 404, allowedOrigin);

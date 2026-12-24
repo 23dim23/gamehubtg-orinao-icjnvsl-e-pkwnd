@@ -108,6 +108,15 @@ CREATE TABLE IF NOT EXISTS app_meta (
   updated_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS game_saves (
+  telegram_id INTEGER NOT NULL,
+  game_id TEXT NOT NULL,
+  state_json TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (telegram_id, game_id),
+  FOREIGN KEY (telegram_id) REFERENCES users (telegram_id) ON DELETE CASCADE
+);
+
 CREATE INDEX IF NOT EXISTS idx_users_xp ON users (xp DESC);
 CREATE INDEX IF NOT EXISTS idx_users_best_neighbor ON users (best_neighbor DESC);
 CREATE INDEX IF NOT EXISTS idx_users_best_g2048 ON users (best_g2048 DESC);

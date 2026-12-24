@@ -39,7 +39,7 @@ interface ApiResult<T> {
 
 async function apiFetch<T>(
   path: string,
-  options: { method?: 'GET' | 'POST' | 'PATCH' | 'DELETE'; body?: Record<string, unknown> } = {},
+  options: { method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'; body?: Record<string, unknown> } = {},
 ): Promise<ApiResult<T>> {
   const initData = getTelegramInitData();
   if (!initData) {
@@ -81,6 +81,7 @@ async function apiFetch<T>(
 
 export async function fetchCloudMe(): Promise<{
   status: CloudStatus;
+  errorCode?: string;
   snapshot?: CloudHydrationSnapshot;
 }> {
   if (!getTelegramInitData()) {
@@ -101,9 +102,9 @@ export async function fetchCloudMe(): Promise<{
     res.error === 'db_not_configured' ||
     res.error === 'bot_token_not_configured'
   ) {
-    return { status: 'not_configured' };
+    return { status: 'not_configured', errorCode: res.error };
   }
-  return { status: 'unavailable' };
+  return { status: 'unavailable', errorCode: res.error };
 }
 
 export async function patchCloudSettings(patch: Partial<UserSettings>): Promise<void> {
@@ -279,4 +280,50 @@ export async function deleteCloudGameLink(
     };
   }
   return { ok: res.ok, error: res.error };
+}
+
+export interface CloudGameSaveResponse {
+  ok: boolean;
+  gameId?: string;
+  state: Record<string, unknown> | null;
+  updatedAt: string | null;
+  error?: string;
+}
+
+export async function fetchCloudGameSave(gameId: string): Promise<CloudGameSaveResponse> {
+  const res = await apiFetch<{
+    ok: boolean;
+    gameId: string;
+    state: Record<string, unknown> | null;
+    updatedAt: string | null;
+  }>(`/api/game-saves/${encodeURIComponent(gameId)}`, { method: 'GET' });
+  if (res.ok && res.data) {
+    const rawState = res.data.state;
+    const validState =
+      rawState && typeof rawState === 'object' && !Array.isArray(rawState) ? rawState : null;
+    return {
+      ok: true,
+      gameId: res.data.gameId,
+      state: validState,
+      updatedAt: res.data.updatedAt || null,
+    };
+  }
+  return { ok: false, state: null, updatedAt: null, error: res.error };
+}
+
+export async function putCloudGameSave(
+  gameId: string,
+  state: Record<string, unknown>,
+): Promise<{ ok: boolean; updatedAt?: string; error?: string }> {
+  const res = await apiFetch<{ ok: boolean; updatedAt?: string }>(
+    `/api/game-saves/${encodeURIComponent(gameId)}`,
+    {
+      method: 'PUT',
+      body: { state },
+    },
+  );
+  if (res.ok) {
+    return { ok: true, updatedAt: res.data?.updatedAt };
+  }
+  return { ok: false, error: res.error };
 }

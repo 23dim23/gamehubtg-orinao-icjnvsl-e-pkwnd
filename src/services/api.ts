@@ -28,6 +28,7 @@ import { setSoundEnabled } from './sound';
 import {
   CloudHydrationSnapshot,
   deleteCloudGameLink,
+  fetchCloudGameSave,
   patchCloudSettings,
   postCloudBuyCoins,
   postCloudBuyStars,
@@ -38,6 +39,7 @@ import {
   postCloudHeartbeat,
   postCloudStartSession,
   postCloudUnlockAchievement,
+  putCloudGameSave,
 } from './cloudSync';
 
 const DB_STORAGE_KEY = 'nexus_play_db_v1';
@@ -54,6 +56,7 @@ interface MockDatabaseSchema {
   user_achievements: Record<string, UnlockedAchievement[]>;
   transactions: Record<string, TransactionRecord[]>;
   daily_bonus: Record<string, { current_day: number; last_claim_date: string | null }>;
+  game_saves?: Record<string, Record<string, Record<string, unknown>>>;
   active_user_id: number;
 }
 
@@ -1076,6 +1079,57 @@ class HubApiService {
         this.cloudSessionMap.delete(localToken);
         this.cloudSessionPromises.delete(localToken);
       });
+  }
+
+  public getGameSave(gameId: string): Record<string, unknown> | null {
+    const uid = this.uid();
+    const userSaves = this.db.game_saves?.[uid];
+    const saved = userSaves?.[gameId];
+    return saved && typeof saved === 'object' && !Array.isArray(saved) ? saved : null;
+  }
+
+  public async fetchGameSaveForInit(gameId: string): Promise<Record<string, unknown> | null> {
+    const local = this.getGameSave(gameId);
+    if (!this.cloudActive) {
+      return local;
+    }
+    try {
+      const res = await fetchCloudGameSave(gameId);
+      if (res.ok) {
+        if (res.state) {
+          this.setLocalGameSave(gameId, res.state);
+          return res.state;
+        }
+        return null;
+      }
+    } catch {
+      // Fallback to local cache on network failure
+    }
+    return local;
+  }
+
+  private setLocalGameSave(gameId: string, state: Record<string, unknown>): void {
+    const uid = this.uid();
+    if (!this.db.game_saves) this.db.game_saves = {};
+    if (!this.db.game_saves[uid]) this.db.game_saves[uid] = {};
+    this.db.game_saves[uid][gameId] = state;
+    this.saveDatabase();
+  }
+
+  public async saveGameState(
+    gameId: string,
+    state: Record<string, unknown>,
+  ): Promise<{ ok: boolean; synced: boolean; updatedAt: string; error?: string }> {
+    const nowIso = new Date().toISOString();
+    this.setLocalGameSave(gameId, state);
+    if (!this.cloudActive) {
+      return { ok: true, synced: false, updatedAt: nowIso };
+    }
+    const res = await putCloudGameSave(gameId, state);
+    if (res.ok) {
+      return { ok: true, synced: true, updatedAt: res.updatedAt || nowIso };
+    }
+    return { ok: false, synced: false, updatedAt: nowIso, error: res.error || 'cloud_save_failed' };
   }
 
   public resetAllData(): UserProfile {
