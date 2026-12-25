@@ -117,9 +117,26 @@ CREATE TABLE IF NOT EXISTS game_saves (
   FOREIGN KEY (telegram_id) REFERENCES users (telegram_id) ON DELETE CASCADE
 );
 
+CREATE TABLE IF NOT EXISTS match_stakes (
+  match_id TEXT PRIMARY KEY,
+  telegram_id INTEGER NOT NULL,
+  game_id TEXT NOT NULL,
+  mode TEXT NOT NULL DEFAULT 'bot',
+  room_code TEXT,
+  stake_coins INTEGER NOT NULL DEFAULT 0 CHECK (stake_coins >= 0),
+  pot_coins INTEGER NOT NULL DEFAULT 0 CHECK (pot_coins >= 0),
+  status TEXT NOT NULL DEFAULT 'locked',
+  outcome TEXT,
+  payout_coins INTEGER NOT NULL DEFAULT 0 CHECK (payout_coins >= 0),
+  created_at TEXT NOT NULL,
+  settled_at TEXT,
+  FOREIGN KEY (telegram_id) REFERENCES users (telegram_id) ON DELETE CASCADE
+);
+
 CREATE INDEX IF NOT EXISTS idx_users_xp ON users (xp DESC);
 CREATE INDEX IF NOT EXISTS idx_users_best_neighbor ON users (best_neighbor DESC);
 CREATE INDEX IF NOT EXISTS idx_users_best_g2048 ON users (best_g2048 DESC);
 CREATE INDEX IF NOT EXISTS idx_transactions_user ON transactions (telegram_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_sessions_user ON game_sessions (telegram_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_catalog_games_created ON catalog_games (created_at ASC);
+CREATE INDEX IF NOT EXISTS idx_match_stakes_user ON match_stakes (telegram_id, created_at DESC);

@@ -94,6 +94,7 @@ export function GamePlayer({
   const userRef = useRef(user);
   const equippedRef = useRef(equippedSkins);
   const sessionClosedRef = useRef(sessionClosed);
+  const activeMatchRef = useRef<{ matchId: string; stakeCoins: number } | null>(null);
 
   sessionRef.current = session;
   soundRef.current = soundEnabled;
@@ -154,6 +155,7 @@ export function GamePlayer({
                   username: userRef.current.username,
                   avatarUrl: userRef.current.avatar_url,
                   equippedSkins: equippedRef.current,
+                  coins: userRef.current.coins,
                 },
                 locale: 'ru',
                 soundEnabled: soundRef.current,
@@ -175,6 +177,7 @@ export function GamePlayer({
                   username: userRef.current.username,
                   avatarUrl: userRef.current.avatar_url,
                   equippedSkins: equippedRef.current,
+                  coins: userRef.current.coins,
                 },
                 locale: 'ru',
                 soundEnabled: soundRef.current,
@@ -192,6 +195,43 @@ export function GamePlayer({
         }
       },
       onGameFinish: (msg) => {
+        const pendingMatch = activeMatchRef.current;
+        if (pendingMatch) {
+          activeMatchRef.current = null;
+          const rawOutcome = msg.payload.telemetry?.outcome;
+          const outcome: 'win' | 'loss' | 'draw' =
+            rawOutcome === 'win' || rawOutcome === 'draw' || rawOutcome === 'loss'
+              ? rawOutcome
+              : msg.payload.result === 'win'
+                ? 'win'
+                : msg.payload.result === 'abort'
+                  ? 'draw'
+                  : 'loss';
+          apiService
+            .settleMatchStake({
+              matchId: pendingMatch.matchId,
+              gameId: game.game_id,
+              stakeCoins: pendingMatch.stakeCoins,
+              outcome,
+            })
+            .then((settled) => {
+              if (cancelled) return;
+              onUserSync(apiService.getProfile());
+              if (settled.ok) {
+                controller.sendToGame(
+                  'MATCH_SETTLED',
+                  {
+                    matchId: settled.matchId,
+                    outcome: settled.outcome,
+                    payoutCoins: settled.payoutCoins,
+                    newBalance: settled.newBalance,
+                  },
+                  msg.requestId,
+                );
+              }
+            })
+            .catch(() => {});
+        }
         finishFromBridge({
           sessionToken: msg.payload.sessionToken || sessionRef.current.session_token,
           score: msg.payload.score,
@@ -288,6 +328,47 @@ export function GamePlayer({
             controller.sendToGame(
               'GAME_STATE_ERROR',
               { reason: 'Ошибка сети при сохранении' },
+              msg.requestId,
+            );
+          });
+      },
+      onMatchLockStake: (msg) => {
+        const stakeCoins = Math.round(Number(msg.payload?.stakeCoins) || 0);
+        const mode = msg.payload?.mode === 'pvp' ? 'pvp' : 'bot';
+        const roomCode = typeof msg.payload?.roomCode === 'string' ? msg.payload.roomCode : undefined;
+        apiService
+          .lockMatchStake({ gameId: game.game_id, stakeCoins, mode, roomCode })
+          .then((res) => {
+            if (cancelled) return;
+            if (res.ok && res.matchId) {
+              activeMatchRef.current = {
+                matchId: res.matchId,
+                stakeCoins: res.stakeCoins ?? stakeCoins,
+              };
+              onUserSync(apiService.getProfile());
+              controller.sendToGame(
+                'STAKE_LOCKED',
+                {
+                  matchId: res.matchId,
+                  stakeCoins: res.stakeCoins ?? stakeCoins,
+                  potCoins: res.potCoins ?? stakeCoins * 2,
+                  newBalance: res.newBalance ?? userRef.current.coins,
+                },
+                msg.requestId,
+              );
+            } else {
+              controller.sendToGame(
+                'STAKE_REJECTED',
+                { reason: res.error || 'Недостаточно монет для ставки' },
+                msg.requestId,
+              );
+            }
+          })
+          .catch(() => {
+            if (cancelled) return;
+            controller.sendToGame(
+              'STAKE_REJECTED',
+              { reason: 'Ошибка сети при блокировке ставки' },
               msg.requestId,
             );
           });

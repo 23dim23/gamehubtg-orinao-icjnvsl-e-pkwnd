@@ -11,14 +11,20 @@
  * Все начисления монет, XP, покупки, античит и лидерборд выполняются на сервере.
  */
 
+import { DurakLobby } from './durakLobby.js';
+
+export { DurakLobby };
+
 const ALLOWED_ORIGINS = new Set([
   'https://gamehubtg-orinao-icjnvsl-e-pkwnd.karpenkoov32.workers.dev',
+  'https://durakonlinehub-s-e-gsdhrk-r-dh-so-ekg-vn.karpenkoov32.workers.dev',
   'http://localhost:3000',
   'http://127.0.0.1:3000',
 ]);
 
 const MAX_BODY_BYTES = 24576;
 const MAX_GAME_SAVE_BYTES = 16384;
+const MAX_STAKE_COINS = 1000;
 const MAX_INIT_DATA_AGE_SEC = 86400; // 24 часа
 const MAX_FUTURE_SKEW_SEC = 300; // 5 минут
 const ID_REGEX = /^[a-zA-Z0-9_-]{1,64}$/;
@@ -181,11 +187,26 @@ const SCHEMA_STATEMENTS = [
     updated_at TEXT NOT NULL,
     PRIMARY KEY (telegram_id, game_id)
   )`,
+  `CREATE TABLE IF NOT EXISTS match_stakes (
+    match_id TEXT PRIMARY KEY,
+    telegram_id INTEGER NOT NULL,
+    game_id TEXT NOT NULL,
+    mode TEXT NOT NULL DEFAULT 'bot',
+    room_code TEXT,
+    stake_coins INTEGER NOT NULL DEFAULT 0 CHECK (stake_coins >= 0),
+    pot_coins INTEGER NOT NULL DEFAULT 0 CHECK (pot_coins >= 0),
+    status TEXT NOT NULL DEFAULT 'locked',
+    outcome TEXT,
+    payout_coins INTEGER NOT NULL DEFAULT 0 CHECK (payout_coins >= 0),
+    created_at TEXT NOT NULL,
+    settled_at TEXT
+  )`,
   `CREATE INDEX IF NOT EXISTS idx_users_xp ON users (xp DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_users_best_neighbor ON users (best_neighbor DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_users_best_g2048 ON users (best_g2048 DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_transactions_user ON transactions (telegram_id, created_at DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_catalog_games_created ON catalog_games (created_at ASC)`,
+  `CREATE INDEX IF NOT EXISTS idx_match_stakes_user ON match_stakes (telegram_id, created_at DESC)`,
 ];
 
 async function ensureSchema(db) {
@@ -1287,12 +1308,181 @@ async function handleApi(request, env, allowedOrigin) {
     return jsonResponse({ ok: true, gameId, updatedAt: nowIso }, 200, allowedOrigin);
   }
 
+  // POST /api/matches/lock-stake (atomic escrow lock for stake-based games)
+  if (method === 'POST' && path === '/api/matches/lock-stake') {
+    const parsed = await readJsonBody(request);
+    if (!parsed.ok) return jsonResponse({ ok: false, error: parsed.error }, parsed.status, allowedOrigin);
+    const gameId = String(parsed.data.gameId || '');
+    if (!ID_REGEX.test(gameId)) {
+      return jsonResponse({ ok: false, error: 'Некорректный ID игры' }, 400, allowedOrigin);
+    }
+    const mode = parsed.data.mode === 'pvp' ? 'pvp' : 'bot';
+    const roomCode = parsed.data.roomCode ? sanitizeText(String(parsed.data.roomCode), 24, '') : null;
+    const rawStake = Number(parsed.data.stakeCoins);
+    if (!Number.isSafeInteger(rawStake) || rawStake < 0 || rawStake > MAX_STAKE_COINS) {
+      return jsonResponse(
+        { ok: false, error: `Ставка должна быть от 0 до ${MAX_STAKE_COINS} монет` },
+        400,
+        allowedOrigin,
+      );
+    }
+
+    const matchId = makeId('match');
+    const potCoins = rawStake * 2;
+    const nowIso = new Date().toISOString();
+
+    if (rawStake > 0) {
+      const debit = await db
+        .prepare('UPDATE users SET coins = coins - ?, updated_at = ? WHERE telegram_id = ? AND coins >= ?')
+        .bind(rawStake, nowIso, tgUser.id, rawStake)
+        .run();
+      if (!debit.meta || debit.meta.changes === 0) {
+        return jsonResponse({ ok: false, error: 'Недостаточно монет для ставки' }, 409, allowedOrigin);
+      }
+
+      await db.batch([
+        db
+          .prepare(
+            `INSERT INTO match_stakes (match_id, telegram_id, game_id, mode, room_code, stake_coins, pot_coins, status, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, 'locked', ?)`,
+          )
+          .bind(matchId, tgUser.id, gameId, mode, roomCode, rawStake, potCoins, nowIso),
+        db
+          .prepare(
+            `INSERT INTO transactions (id, telegram_id, type, title, amount_coins, amount_stars, game_id, created_at)
+             VALUES (?, ?, 'stake_lock', ?, ?, 0, ?, ?)`,
+          )
+          .bind(makeId('tx'), tgUser.id, `Ставка (${gameId})`, -rawStake, gameId, nowIso),
+      ]);
+    } else {
+      await db
+        .prepare(
+          `INSERT INTO match_stakes (match_id, telegram_id, game_id, mode, room_code, stake_coins, pot_coins, status, created_at)
+           VALUES (?, ?, ?, ?, ?, 0, 0, 'locked', ?)`,
+        )
+        .bind(matchId, tgUser.id, gameId, mode, roomCode, nowIso)
+        .run();
+    }
+
+    const userRow = await db.prepare('SELECT coins FROM users WHERE telegram_id = ?').bind(tgUser.id).first();
+    const snapshot = await loadHydrationSnapshot(db, tgUser.id);
+    return jsonResponse(
+      {
+        ok: true,
+        matchId,
+        stakeCoins: rawStake,
+        potCoins,
+        newBalance: Number(userRow?.coins || 0),
+        snapshot,
+      },
+      200,
+      allowedOrigin,
+    );
+  }
+
+  // POST /api/matches/settle (atomic payout/refund for a locked match stake)
+  if (method === 'POST' && path === '/api/matches/settle') {
+    const parsed = await readJsonBody(request);
+    if (!parsed.ok) return jsonResponse({ ok: false, error: parsed.error }, parsed.status, allowedOrigin);
+    const matchId = String(parsed.data.matchId || '');
+    if (!ID_REGEX.test(matchId)) {
+      return jsonResponse({ ok: false, error: 'Некорректный ID матча' }, 400, allowedOrigin);
+    }
+    const rawOutcome = String(parsed.data.outcome || 'loss');
+    const outcome = rawOutcome === 'win' || rawOutcome === 'draw' ? rawOutcome : 'loss';
+
+    const match = await db
+      .prepare('SELECT * FROM match_stakes WHERE match_id = ? AND telegram_id = ?')
+      .bind(matchId, tgUser.id)
+      .first();
+    if (!match || match.status !== 'locked') {
+      return jsonResponse({ ok: false, error: 'Матч не найден или уже рассчитан' }, 409, allowedOrigin);
+    }
+
+    const stakeCoins = Number(match.stake_coins || 0);
+    const potCoins = Number(match.pot_coins || 0);
+    const payoutCoins = outcome === 'win' ? potCoins : outcome === 'draw' ? stakeCoins : 0;
+    const nowIso = new Date().toISOString();
+
+    // Prevent instant win-payout spoofing (< 3 sec since lock)
+    const elapsedMs = Date.now() - Date.parse(String(match.created_at || nowIso));
+    const safePayout =
+      outcome === 'win' && stakeCoins > 0 && Number.isFinite(elapsedMs) && elapsedMs < 3000
+        ? stakeCoins
+        : payoutCoins;
+    const safeOutcome =
+      outcome === 'win' && safePayout !== payoutCoins ? 'draw' : outcome;
+
+    const lock = await db
+      .prepare(
+        `UPDATE match_stakes
+         SET status = 'settled', outcome = ?, payout_coins = ?, settled_at = ?
+         WHERE match_id = ? AND telegram_id = ? AND status = 'locked'`,
+      )
+      .bind(safeOutcome, safePayout, nowIso, matchId, tgUser.id)
+      .run();
+    if (!lock.meta || lock.meta.changes === 0) {
+      return jsonResponse({ ok: false, error: 'Повторный расчёт матча' }, 409, allowedOrigin);
+    }
+
+    if (safePayout > 0) {
+      const txType = safeOutcome === 'win' ? 'stake_payout' : 'stake_refund';
+      const txTitle =
+        safeOutcome === 'win'
+          ? `Выигрыш (${match.game_id})`
+          : `Возврат ставки (${match.game_id})`;
+      const earnedAdd = safeOutcome === 'win' ? Math.max(0, safePayout - stakeCoins) : 0;
+      await db.batch([
+        db
+          .prepare(
+            'UPDATE users SET coins = coins + ?, total_coins_earned = total_coins_earned + ?, updated_at = ? WHERE telegram_id = ?',
+          )
+          .bind(safePayout, earnedAdd, nowIso, tgUser.id),
+        db
+          .prepare(
+            `INSERT INTO transactions (id, telegram_id, type, title, amount_coins, amount_stars, game_id, created_at)
+             VALUES (?, ?, ?, ?, ?, 0, ?, ?)`,
+          )
+          .bind(makeId('tx'), tgUser.id, txType, txTitle, safePayout, match.game_id, nowIso),
+      ]);
+    }
+
+    const userRow = await db.prepare('SELECT coins FROM users WHERE telegram_id = ?').bind(tgUser.id).first();
+    const snapshot = await loadHydrationSnapshot(db, tgUser.id);
+    return jsonResponse(
+      {
+        ok: true,
+        matchId,
+        outcome: safeOutcome,
+        payoutCoins: safePayout,
+        newBalance: Number(userRow?.coins || 0),
+        snapshot,
+      },
+      200,
+      allowedOrigin,
+    );
+  }
+
   return jsonResponse({ error: 'not_found' }, 404, allowedOrigin);
 }
 
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+
+    // WebSocket PvP rooms for Durak Online (Cloudflare Durable Object)
+    if (url.pathname === '/ws/durak') {
+      if (!env.DURAK_LOBBY) {
+        return new Response('Durable Object DURAK_LOBBY is not configured', { status: 503 });
+      }
+      const origin = request.headers.get('Origin');
+      if (origin && origin !== url.origin && !ALLOWED_ORIGINS.has(origin)) {
+        return new Response('Forbidden Origin', { status: 403 });
+      }
+      const id = env.DURAK_LOBBY.idFromName('global_durak_lobby_v1');
+      const stub = env.DURAK_LOBBY.get(id);
+      return stub.fetch(request);
+    }
 
     if (url.pathname.startsWith('/api/')) {
       const allowedOrigin = resolveAllowedOrigin(request);

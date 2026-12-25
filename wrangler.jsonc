@@ -7,7 +7,8 @@
     "binding": "ASSETS",
     "not_found_handling": "single-page-application",
     "run_worker_first": [
-      "/api/*"
+      "/api/*",
+      "/ws/*"
     ]
   },
   "d1_databases": [
@@ -15,6 +16,22 @@
       "binding": "DB",
       "database_name": "nexus-play-db",
       "database_id": "45e946c2-9b79-44c6-8d03-e0b73a2ddec6"
+    }
+  ],
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "DURAK_LOBBY",
+        "class_name": "DurakLobby"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": [
+        "DurakLobby"
+      ]
     }
   ]
 }

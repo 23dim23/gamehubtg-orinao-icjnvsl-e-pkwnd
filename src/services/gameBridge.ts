@@ -24,6 +24,9 @@ export interface BridgeHandlers {
   onRequestPurchase: (msg: BridgeMessage<{ itemId: string; context?: string }>) => void;
   onUnlockAchievement?: (msg: BridgeMessage<{ achievementId: string }>) => void;
   onSaveGameState?: (msg: BridgeMessage<{ state: Record<string, unknown> }>) => void;
+  onMatchLockStake?: (
+    msg: BridgeMessage<{ stakeCoins: number; mode?: 'bot' | 'pvp'; roomCode?: string }>,
+  ) => void;
   onGameError: (msg: BridgeMessage<{ code?: string; message?: string }>) => void;
   onLog?: (entry: BridgeEventLog) => void;
 }
@@ -196,6 +199,11 @@ export class GameBridgeController {
         break;
       case 'SAVE_GAME_STATE':
         this.handlers.onSaveGameState?.(msg as BridgeMessage<{ state: Record<string, unknown> }>);
+        break;
+      case 'MATCH_LOCK_STAKE':
+        this.handlers.onMatchLockStake?.(
+          msg as BridgeMessage<{ stakeCoins: number; mode?: 'bot' | 'pvp'; roomCode?: string }>,
+        );
         break;
       case 'GAME_ERROR':
         this.handlers.onGameError(msg as BridgeMessage<{ code?: string; message?: string }>);

@@ -158,7 +158,10 @@ export type TransactionType =
   | 'shop_coins'
   | 'stars_purchase'
   | 'consumable_use'
-  | 'anti_cheat_blocked';
+  | 'anti_cheat_blocked'
+  | 'stake_lock'
+  | 'stake_payout'
+  | 'stake_refund';
 
 export interface TransactionRecord {
   id: string;

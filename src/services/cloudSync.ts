@@ -327,3 +327,53 @@ export async function putCloudGameSave(
   }
   return { ok: false, error: res.error };
 }
+
+export interface CloudLockStakeResponse {
+  ok: boolean;
+  matchId?: string;
+  stakeCoins?: number;
+  potCoins?: number;
+  newBalance?: number;
+  snapshot?: CloudHydrationSnapshot;
+  error?: string;
+}
+
+export async function postCloudLockStake(payload: {
+  gameId: string;
+  stakeCoins: number;
+  mode: 'bot' | 'pvp';
+  roomCode?: string;
+}): Promise<CloudLockStakeResponse> {
+  const res = await apiFetch<CloudLockStakeResponse>('/api/matches/lock-stake', {
+    method: 'POST',
+    body: payload as unknown as Record<string, unknown>,
+  });
+  if (res.ok && res.data?.matchId) {
+    return { ...res.data, ok: true };
+  }
+  return { ok: false, error: res.data?.error || res.error || 'stake_lock_failed' };
+}
+
+export interface CloudSettleMatchResponse {
+  ok: boolean;
+  matchId?: string;
+  outcome?: 'win' | 'loss' | 'draw';
+  payoutCoins?: number;
+  newBalance?: number;
+  snapshot?: CloudHydrationSnapshot;
+  error?: string;
+}
+
+export async function postCloudSettleMatch(payload: {
+  matchId: string;
+  outcome: 'win' | 'loss' | 'draw';
+}): Promise<CloudSettleMatchResponse> {
+  const res = await apiFetch<CloudSettleMatchResponse>('/api/matches/settle', {
+    method: 'POST',
+    body: payload as unknown as Record<string, unknown>,
+  });
+  if (res.ok && res.data?.matchId) {
+    return { ...res.data, ok: true };
+  }
+  return { ok: false, error: res.data?.error || res.error || 'match_settle_failed' };
+}

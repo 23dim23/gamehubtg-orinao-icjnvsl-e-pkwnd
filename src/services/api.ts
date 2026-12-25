@@ -37,6 +37,8 @@ import {
   postCloudFinishSession,
   postCloudGameLink,
   postCloudHeartbeat,
+  postCloudLockStake,
+  postCloudSettleMatch,
   postCloudStartSession,
   postCloudUnlockAchievement,
   putCloudGameSave,
@@ -1130,6 +1132,145 @@ class HubApiService {
       return { ok: true, synced: true, updatedAt: res.updatedAt || nowIso };
     }
     return { ok: false, synced: false, updatedAt: nowIso, error: res.error || 'cloud_save_failed' };
+  }
+
+  public async lockMatchStake(payload: {
+    gameId: string;
+    stakeCoins: number;
+    mode: 'bot' | 'pvp';
+    roomCode?: string;
+  }): Promise<{
+    ok: boolean;
+    matchId?: string;
+    stakeCoins?: number;
+    potCoins?: number;
+    newBalance?: number;
+    error?: string;
+  }> {
+    const stake = Math.round(Number(payload.stakeCoins) || 0);
+    if (!Number.isSafeInteger(stake) || stake < 0 || stake > 1000) {
+      return { ok: false, error: 'Ставка должна быть от 0 до 1000 монет' };
+    }
+
+    if (this.cloudActive) {
+      const res = await postCloudLockStake({
+        gameId: payload.gameId,
+        stakeCoins: stake,
+        mode: payload.mode,
+        roomCode: payload.roomCode,
+      });
+      if (res.ok && res.matchId) {
+        if (res.snapshot) {
+          this.emitCloudSnapshot(res.snapshot);
+        }
+        return {
+          ok: true,
+          matchId: res.matchId,
+          stakeCoins: res.stakeCoins ?? stake,
+          potCoins: res.potCoins ?? stake * 2,
+          newBalance: res.newBalance ?? this.getProfile().coins,
+        };
+      }
+      return { ok: false, error: res.error || 'Недостаточно монет для ставки' };
+    }
+
+    // Local fallback (outside Telegram)
+    const uid = this.uid();
+    const user = this.db.users[uid];
+    if (stake > 0) {
+      if (user.coins < stake) {
+        return { ok: false, error: 'Недостаточно монет для ставки' };
+      }
+      user.coins -= stake;
+      this.addTransaction({
+        type: 'stake_lock',
+        title: `Ставка (${payload.gameId})`,
+        amount_coins: -stake,
+        game_id: payload.gameId,
+      });
+      this.saveDatabase();
+    }
+    return {
+      ok: true,
+      matchId: generateId('match'),
+      stakeCoins: stake,
+      potCoins: stake * 2,
+      newBalance: user.coins,
+    };
+  }
+
+  public async settleMatchStake(payload: {
+    matchId: string;
+    gameId: string;
+    stakeCoins: number;
+    outcome: 'win' | 'loss' | 'draw';
+  }): Promise<{
+    ok: boolean;
+    matchId: string;
+    outcome: 'win' | 'loss' | 'draw';
+    payoutCoins: number;
+    newBalance: number;
+    error?: string;
+  }> {
+    if (this.cloudActive) {
+      const res = await postCloudSettleMatch({
+        matchId: payload.matchId,
+        outcome: payload.outcome,
+      });
+      if (res.ok) {
+        if (res.snapshot) {
+          this.emitCloudSnapshot(res.snapshot);
+        }
+        return {
+          ok: true,
+          matchId: res.matchId || payload.matchId,
+          outcome: res.outcome || payload.outcome,
+          payoutCoins: res.payoutCoins ?? 0,
+          newBalance: res.newBalance ?? this.getProfile().coins,
+        };
+      }
+      return {
+        ok: false,
+        matchId: payload.matchId,
+        outcome: payload.outcome,
+        payoutCoins: 0,
+        newBalance: this.getProfile().coins,
+        error: res.error,
+      };
+    }
+
+    // Local fallback (outside Telegram)
+    const uid = this.uid();
+    const user = this.db.users[uid];
+    const payout =
+      payload.outcome === 'win'
+        ? payload.stakeCoins * 2
+        : payload.outcome === 'draw'
+          ? payload.stakeCoins
+          : 0;
+    if (payout > 0) {
+      user.coins += payout;
+      if (payload.outcome === 'win') {
+        user.stats.total_coins_earned += Math.max(0, payout - payload.stakeCoins);
+      }
+      this.addTransaction({
+        type: payload.outcome === 'win' ? 'stake_payout' : 'stake_refund',
+        title:
+          payload.outcome === 'win'
+            ? `Выигрыш (${payload.gameId})`
+            : `Возврат ставки (${payload.gameId})`,
+        amount_coins: payout,
+        game_id: payload.gameId,
+      });
+      this.saveDatabase();
+    }
+    return {
+      ok: true,
+      matchId: payload.matchId,
+      outcome: payload.outcome,
+      payoutCoins: payout,
+      newBalance: user.coins,
+    };
   }
 
   public resetAllData(): UserProfile {
