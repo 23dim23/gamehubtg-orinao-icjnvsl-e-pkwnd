@@ -460,6 +460,22 @@ export function GamePlayer({
     return () => window.clearInterval(timer);
   }, [isPaused, sessionClosed]);
 
+  // Keep real online player count accurate (fallback heartbeat + clean exit)
+  useEffect(() => {
+    const token = session.session_token;
+    const hbTimer = window.setInterval(() => {
+      if (!sessionClosedRef.current) {
+        apiService.sendHeartbeat(token);
+      }
+    }, 30000);
+    return () => {
+      window.clearInterval(hbTimer);
+      if (!sessionClosedRef.current) {
+        apiService.leaveSession(token);
+      }
+    };
+  }, [session.session_token]);
+
   // Demo Harness actions
   const handleSimReady = () => {
     hapticImpact('light');

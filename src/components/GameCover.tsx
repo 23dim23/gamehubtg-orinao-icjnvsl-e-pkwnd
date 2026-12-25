@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { GameRecord } from '../types';
+import { resolveGameArtwork } from '../data/gameArtwork';
 import { Gamepad2 } from 'lucide-react';
 
 interface GameCoverProps {
@@ -8,30 +9,18 @@ interface GameCoverProps {
 }
 
 export function GameCover({ game, variant = 'card' }: GameCoverProps) {
-  const [failed, setFailed] = useState(false);
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const src = resolveGameArtwork(game, variant);
 
-  if (variant === 'hero' && game.hero_image && !failed) {
-    return (
-      <img
-        src={game.hero_image}
-        alt={game.title}
-        referrerPolicy="no-referrer"
-        onError={() => setFailed(true)}
-        className="w-full h-full object-cover object-center"
-      />
-    );
-  }
-
-  if (game.cover_image && !failed) {
-    // Neighbor square icon artwork has rounded dark corner masking; scale slightly to fill cleanly
+  if (src && failedSrc !== src) {
     const needsCropScale = game.game_id === 'neighbor';
     return (
       <img
-        src={game.cover_image}
+        src={src}
         alt={game.title}
         referrerPolicy="no-referrer"
-        onError={() => setFailed(true)}
-        className={`w-full h-full object-cover ${needsCropScale ? 'scale-[1.18]' : ''}`}
+        onError={() => setFailedSrc(src)}
+        className={`w-full h-full object-cover object-center ${needsCropScale ? 'scale-[1.18]' : ''}`}
       />
     );
   }

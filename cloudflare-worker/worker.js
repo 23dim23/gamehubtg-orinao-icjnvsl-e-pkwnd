@@ -22,6 +22,8 @@ const ALLOWED_ORIGINS = new Set([
   'http://127.0.0.1:3000',
 ]);
 
+const ONLINE_WINDOW_MS = 120000; // 2 минуты с последнего heartbeat/старта
+
 const MAX_BODY_BYTES = 24576;
 const MAX_GAME_SAVE_BYTES = 16384;
 const MAX_STAKE_COINS = 1000;
@@ -170,6 +172,7 @@ const SCHEMA_STATEMENTS = [
     description TEXT NOT NULL DEFAULT '',
     genre TEXT NOT NULL DEFAULT 'arcade',
     entry_url TEXT NOT NULL,
+    cover_url TEXT NOT NULL DEFAULT '',
     is_custom INTEGER NOT NULL DEFAULT 1,
     created_by INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL,
@@ -212,6 +215,12 @@ const SCHEMA_STATEMENTS = [
 async function ensureSchema(db) {
   if (schemaReady) return;
   await db.batch(SCHEMA_STATEMENTS.map((sql) => db.prepare(sql)));
+  // Safe additive migration for cover_url on existing D1 tables
+  try {
+    await db.prepare("ALTER TABLE catalog_games ADD COLUMN cover_url TEXT NOT NULL DEFAULT ''").run();
+  } catch {
+    // Column already exists
+  }
   // One-time migration of legacy per-user game_links into shared catalog_games
   const migrated = await db
     .prepare("SELECT value FROM app_meta WHERE key = 'migrated_game_links_v1'")
@@ -331,6 +340,16 @@ function sanitizeUrl(val) {
   } catch {
     return '';
   }
+}
+
+function sanitizeCoverUrl(val) {
+  if (typeof val !== 'string') return '';
+  const trimmed = val.trim().slice(0, 512);
+  if (!trimmed) return '';
+  if (trimmed.startsWith('/assets/') && !trimmed.includes('..')) {
+    return trimmed;
+  }
+  return sanitizeUrl(trimmed);
 }
 
 function calcLevel(xp) {
@@ -531,9 +550,26 @@ async function grantAchievementInternal(db, telegramId, achievementId, sourceGam
 }
 
 async function loadSharedCatalog(db) {
-  const linksRes = await db
-    .prepare('SELECT game_id, title, description, genre, entry_url, is_custom FROM catalog_games ORDER BY created_at ASC LIMIT 50')
-    .all();
+  const cutoffMs = Date.now() - ONLINE_WINDOW_MS;
+  const [linksRes, onlineRes] = await Promise.all([
+    db
+      .prepare('SELECT game_id, title, description, genre, entry_url, cover_url, is_custom FROM catalog_games ORDER BY created_at ASC LIMIT 50')
+      .all(),
+    db
+      .prepare(
+        `SELECT game_id, COUNT(DISTINCT telegram_id) AS online_count
+         FROM game_sessions
+         WHERE status = 'active' AND used = 0 AND last_heartbeat_at >= ?
+         GROUP BY game_id`,
+      )
+      .bind(cutoffMs)
+      .all(),
+  ]);
+
+  const onlineMap = new Map();
+  for (const row of onlineRes.results || []) {
+    onlineMap.set(String(row.game_id), Math.max(0, Number(row.online_count || 0)));
+  }
 
   const urlOverrides = {};
   const customGames = [];
@@ -545,18 +581,22 @@ async function loadSharedCatalog(db) {
       const desc = typeof l.description === 'string' && l.description.trim()
         ? l.description.trim()
         : 'Внешняя игра, подключенная в общий каталог хаба.';
+      const coverUrl = sanitizeCoverUrl(l.cover_url || '');
+      const gameId = String(l.game_id);
       customGames.push({
-        game_id: String(l.game_id),
+        game_id: gameId,
         title: String(l.title),
         description: desc,
         genre: g,
         genre_label: genreLabels[g],
         entry_url: String(l.entry_url || ''),
+        cover_image: coverUrl || undefined,
+        hero_image: coverUrl || undefined,
         version: '1.0.0',
         is_featured: false,
         maintenance: false,
         max_score_per_sec: 150,
-        online_count: 1,
+        online_count: onlineMap.get(gameId) || 0,
         status: 'active',
         cover_variant: g === 'puzzle' ? 'orbit' : 'shadow',
         reward_per_100_score: 12,
@@ -958,6 +998,22 @@ async function handleApi(request, env, allowedOrigin) {
     return jsonResponse({ ok: Boolean(res.meta && res.meta.changes > 0), lastHeartbeatAt: nowMs }, 200, allowedOrigin);
   }
 
+  // POST /api/sessions/leave (clears active online presence when player exits game overlay)
+  if (method === 'POST' && path === '/api/sessions/leave') {
+    const parsed = await readJsonBody(request);
+    if (!parsed.ok) return jsonResponse({ error: parsed.error }, parsed.status, allowedOrigin);
+    const token = String(parsed.data.sessionToken || '');
+    if (!token) return jsonResponse({ ok: false }, 400, allowedOrigin);
+    await db
+      .prepare(
+        `UPDATE game_sessions SET status = 'left', used = 1
+         WHERE session_token = ? AND telegram_id = ? AND status = 'active'`,
+      )
+      .bind(token, tgUser.id)
+      .run();
+    return jsonResponse({ ok: true }, 200, allowedOrigin);
+  }
+
   // POST /api/sessions/finish
   if (method === 'POST' && path === '/api/sessions/finish') {
     const parsed = await readJsonBody(request);
@@ -1209,20 +1265,25 @@ async function handleApi(request, env, allowedOrigin) {
     const genre = ['stealth', 'puzzle', 'arcade'].includes(parsed.data.genre) ? parsed.data.genre : 'arcade';
     const title = sanitizeText(parsed.data.title, 80, gameId);
     const description = sanitizeText(parsed.data.description, 280, '');
+    const coverUrl = sanitizeCoverUrl(parsed.data.coverUrl || '');
+    if (parsed.data.coverUrl && !coverUrl) {
+      return jsonResponse({ ok: false, error: 'Обложка должна быть ссылкой https:// или /assets/...' }, 400, allowedOrigin);
+    }
     const nowIso = new Date().toISOString();
     await db
       .prepare(
-        `INSERT INTO catalog_games (game_id, title, description, genre, entry_url, is_custom, created_by, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO catalog_games (game_id, title, description, genre, entry_url, cover_url, is_custom, created_by, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (game_id) DO UPDATE
          SET title = excluded.title,
              description = excluded.description,
              genre = excluded.genre,
              entry_url = excluded.entry_url,
+             cover_url = excluded.cover_url,
              is_custom = excluded.is_custom,
              updated_at = excluded.updated_at`,
       )
-      .bind(gameId, title, description, genre, entryUrl, isCustom ? 1 : 0, tgUser.id, nowIso, nowIso)
+      .bind(gameId, title, description, genre, entryUrl, coverUrl, isCustom ? 1 : 0, tgUser.id, nowIso, nowIso)
       .run();
     const catalog = await loadSharedCatalog(db);
     return jsonResponse({ ok: true, ...catalog }, 200, allowedOrigin);
@@ -1485,7 +1546,9 @@ export default {
     }
 
     if (url.pathname.startsWith('/api/')) {
-      const allowedOrigin = resolveAllowedOrigin(request);
+      const origin = request.headers.get('Origin');
+      const isPublicCatalogRead = url.pathname === '/api/games' && (request.method === 'GET' || request.method === 'OPTIONS');
+      const allowedOrigin = isPublicCatalogRead ? (origin || '*') : resolveAllowedOrigin(request);
 
       if (request.method === 'OPTIONS') {
         if (!allowedOrigin) {

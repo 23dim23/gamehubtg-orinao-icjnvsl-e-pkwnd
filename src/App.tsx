@@ -185,6 +185,27 @@ export default function App() {
     };
   }, [refreshAllState, syncWithCloudflareD1]);
 
+  // Refresh shared catalog & real online player counts softly every 30s while on Games tab
+  useEffect(() => {
+    if (activeTab !== 'games' || activeGame) return;
+    let cancelled = false;
+    const refreshCatalog = () => {
+      fetchCloudGames()
+        .then((sharedCatalog) => {
+          if (!cancelled && sharedCatalog) {
+            apiService.applyCloudCatalog(sharedCatalog.customGames, sharedCatalog.urlOverrides);
+            setGames(apiService.getGames());
+          }
+        })
+        .catch(() => {});
+    };
+    const timer = window.setInterval(refreshCatalog, 30000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [activeTab, activeGame]);
+
   // Fetch bounded cloud leaderboard from D1 when tab is open and connected
   useEffect(() => {
     if (activeTab !== 'leaderboard' || cloudStatus !== 'connected') return;
@@ -424,8 +445,8 @@ export default function App() {
     [pushToast],
   );
 
-  const handleSaveGameUrl = (gameId: string, url: string) => {
-    const res = apiService.updateGameEntryUrl(gameId, url, handleGameCatalogCloudResult);
+  const handleSaveGameUrl = (gameId: string, url: string, coverUrl?: string) => {
+    const res = apiService.updateGameEntryUrl(gameId, url, handleGameCatalogCloudResult, coverUrl);
     if (res.ok) {
       setGames(res.games);
       if (cloudStatus !== 'connected') {
@@ -444,6 +465,7 @@ export default function App() {
     description: string;
     genre: Exclude<GameGenre, 'all' | 'coming_soon'>;
     entryUrl: string;
+    coverUrl?: string;
   }) => {
     const res = apiService.addCustomGame(input, handleGameCatalogCloudResult);
     if (res.ok) {

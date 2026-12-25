@@ -15,12 +15,13 @@ import { GAME_HEADERS_SNIPPET, HUB_DOMAIN } from '../config/hub';
 
 interface GameConnectModalProps {
   games: GameRecord[];
-  onSaveUrl: (gameId: string, url: string) => { ok: boolean; error?: string };
+  onSaveUrl: (gameId: string, url: string, coverUrl?: string) => { ok: boolean; error?: string };
   onAddCustomGame: (input: {
     title: string;
     description: string;
     genre: Exclude<GameGenre, 'all' | 'coming_soon'>;
     entryUrl: string;
+    coverUrl?: string;
   }) => { ok: boolean; error?: string };
   onRemoveCustomGame: (gameId: string) => void;
   onClose: () => void;
@@ -57,24 +58,32 @@ export function GameConnectModal({
       return acc;
     }, {}),
   );
+  const [draftCovers, setDraftCovers] = useState<Record<string, string>>(() =>
+    games.reduce<Record<string, string>>((acc, g) => {
+      acc[g.game_id] = g.cover_image || '';
+      return acc;
+    }, {}),
+  );
   const [newTitle, setNewTitle] = useState('');
   const [newDesc, setNewDesc] = useState('');
   const [newGenre, setNewGenre] = useState<Exclude<GameGenre, 'all' | 'coming_soon'>>('stealth');
   const [newUrl, setNewUrl] = useState('');
+  const [newCoverUrl, setNewCoverUrl] = useState('');
   const [copiedSdk, setCopiedSdk] = useState(false);
   const [copiedHeaders, setCopiedHeaders] = useState(false);
 
   const handleSave = (game: GameRecord) => {
     const val = draftUrls[game.game_id] ?? '';
-    const res = onSaveUrl(game.game_id, val);
+    const coverVal = draftCovers[game.game_id] ?? '';
+    const res = onSaveUrl(game.game_id, val, coverVal);
     if (res.ok) {
       onNotify(
-        val.trim() ? `Ссылка для «${game.title}» сохранена` : `«${game.title}» переведена в Demo-режим`,
-        val.trim() ? 'При запуске откроется live iframe' : 'Включен встроенный эмулятор протокола',
+        val.trim() ? `Настройки «${game.title}» сохранены` : `«${game.title}» переведена в Demo-режим`,
+        val.trim() ? 'Ссылка и обложка обновлены' : 'Включен встроенный эмулятор протокола',
         'success',
       );
     } else {
-      onNotify('Некорректная ссылка', res.error, 'error');
+      onNotify('Ошибка сохранения', res.error, 'error');
     }
   };
 
@@ -85,12 +94,14 @@ export function GameConnectModal({
       description: newDesc,
       genre: newGenre,
       entryUrl: newUrl,
+      coverUrl: newCoverUrl,
     });
     if (res.ok) {
       onNotify(`Игра «${newTitle.trim()}» добавлена`, 'Она уже появилась в каталоге', 'success');
       setNewTitle('');
       setNewDesc('');
       setNewUrl('');
+      setNewCoverUrl('');
       setTab('links');
     } else {
       onNotify('Ошибка добавления', res.error, 'error');
@@ -173,6 +184,7 @@ export function GameConnectModal({
               {games.map((game) => {
                 const isCustom = game.game_id.startsWith('ext_');
                 const currentVal = draftUrls[game.game_id] ?? game.entry_url;
+                const currentCover = draftCovers[game.game_id] ?? (game.cover_image || '');
                 const isLive = Boolean(game.entry_url.trim());
                 return (
                   <div
@@ -203,23 +215,34 @@ export function GameConnectModal({
                       )}
                     </div>
 
-                    <div className="flex items-center gap-2">
+                    <div className="space-y-1.5">
                       <input
                         type="url"
                         value={currentVal}
                         onChange={(e) =>
                           setDraftUrls((prev) => ({ ...prev, [game.game_id]: e.target.value }))
                         }
-                        placeholder="https://my-game.pages.dev"
-                        className="flex-1 min-w-0 h-9 px-2.5 rounded-lg bg-[#141923] border border-white/10 text-[12px] text-[#F3F6FA] placeholder:text-[#8A94A6]/60 font-mono focus:outline-none focus:border-[#00D2FF]"
+                        placeholder="https://my-game.workers.dev"
+                        className="w-full h-9 px-2.5 rounded-lg bg-[#141923] border border-white/10 text-[12px] text-[#F3F6FA] placeholder:text-[#8A94A6]/60 font-mono focus:outline-none focus:border-[#00D2FF]"
                       />
-                      <button
-                        type="button"
-                        onClick={() => handleSave(game)}
-                        className="h-9 px-3 rounded-lg bg-[#00D2FF]/15 border border-[#00D2FF]/45 text-[12px] font-semibold text-[#00D2FF] shrink-0"
-                      >
-                        Сохранить
-                      </button>
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="text"
+                          value={currentCover}
+                          onChange={(e) =>
+                            setDraftCovers((prev) => ({ ...prev, [game.game_id]: e.target.value }))
+                          }
+                          placeholder="Обложка (URL https:// или /assets/...)"
+                          className="flex-1 min-w-0 h-9 px-2.5 rounded-lg bg-[#141923] border border-white/10 text-[11.5px] text-[#F3F6FA] placeholder:text-[#8A94A6]/60 font-mono focus:outline-none focus:border-[#00D2FF]"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => handleSave(game)}
+                          className="h-9 px-3 rounded-lg bg-[#00D2FF]/15 border border-[#00D2FF]/45 text-[12px] font-semibold text-[#00D2FF] shrink-0"
+                        >
+                          Сохранить
+                        </button>
+                      </div>
                     </div>
                   </div>
                 );
@@ -241,13 +264,24 @@ export function GameConnectModal({
               </div>
 
               <div className="space-y-1">
-                <label className="text-[12px] text-[#8A94A6]">Прямая ссылка (Cloudflare Pages)</label>
+                <label className="text-[12px] text-[#8A94A6]">Прямая ссылка (Cloudflare Workers / Pages)</label>
                 <input
                   type="url"
                   value={newUrl}
                   onChange={(e) => setNewUrl(e.target.value)}
-                  placeholder="https://neighbor-game.pages.dev"
+                  placeholder="https://my-game.workers.dev"
                   className="w-full h-10 px-3 rounded-xl bg-[#0B0E14] border border-white/10 text-[12.5px] font-mono text-[#F3F6FA] focus:outline-none focus:border-[#00D2FF]"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-[12px] text-[#8A94A6]">Обложка / баннер (необязательно)</label>
+                <input
+                  type="text"
+                  value={newCoverUrl}
+                  onChange={(e) => setNewCoverUrl(e.target.value)}
+                  placeholder="https://.../cover.jpg или /assets/games/..."
+                  className="w-full h-10 px-3 rounded-xl bg-[#0B0E14] border border-white/10 text-[12px] font-mono text-[#F3F6FA] focus:outline-none focus:border-[#00D2FF]"
                 />
               </div>
 

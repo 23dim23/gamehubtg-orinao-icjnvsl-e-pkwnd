@@ -37,6 +37,7 @@ import {
   postCloudFinishSession,
   postCloudGameLink,
   postCloudHeartbeat,
+  postCloudLeaveSession,
   postCloudLockStake,
   postCloudSettleMatch,
   postCloudStartSession,
@@ -343,19 +344,41 @@ class HubApiService {
     }
   }
 
+  public validateCoverUrl(rawUrl: string): { ok: boolean; normalized: string; error?: string } {
+    const trimmed = rawUrl.trim();
+    if (!trimmed) return { ok: true, normalized: '' };
+    if (trimmed.startsWith('/assets/') && !trimmed.includes('..')) {
+      return { ok: true, normalized: trimmed };
+    }
+    return this.validateGameUrl(trimmed);
+  }
+
   public updateGameEntryUrl(
     gameId: string,
     rawUrl: string,
     onCloudResult?: (res: { ok: boolean; error?: string; games: GameRecord[] }) => void,
+    rawCoverUrl?: string,
   ): { ok: boolean; error?: string; games: GameRecord[] } {
     const check = this.validateGameUrl(rawUrl);
     if (!check.ok) {
       return { ok: false, error: check.error, games: this.getGames() };
     }
+    let coverNormalized: string | undefined;
+    if (rawCoverUrl !== undefined) {
+      const coverCheck = this.validateCoverUrl(rawCoverUrl);
+      if (!coverCheck.ok) {
+        return { ok: false, error: coverCheck.error || 'Некорректная ссылка на обложку', games: this.getGames() };
+      }
+      coverNormalized = coverCheck.normalized;
+    }
     const customIdx = (this.db.custom_games || []).findIndex((g) => g.game_id === gameId);
     if (customIdx >= 0) {
       this.db.custom_games[customIdx].entry_url = check.normalized;
       this.db.custom_games[customIdx].status = 'active';
+      if (coverNormalized !== undefined) {
+        this.db.custom_games[customIdx].cover_image = coverNormalized || undefined;
+        this.db.custom_games[customIdx].hero_image = coverNormalized || undefined;
+      }
     } else {
       this.db.game_url_overrides = this.db.game_url_overrides || {};
       if (check.normalized) {
@@ -389,6 +412,7 @@ class HubApiService {
       description: string;
       genre: Exclude<GameGenre, 'all' | 'coming_soon'>;
       entryUrl: string;
+      coverUrl?: string;
     },
     onCloudResult?: (res: { ok: boolean; error?: string; games: GameRecord[] }) => void,
   ): { ok: boolean; error?: string; game?: GameRecord; games: GameRecord[] } {
@@ -399,6 +423,10 @@ class HubApiService {
     const urlCheck = this.validateGameUrl(input.entryUrl);
     if (!urlCheck.ok || !urlCheck.normalized) {
       return { ok: false, error: urlCheck.error || 'Укажите ссылку https:// на игру', games: this.getGames() };
+    }
+    const coverCheck = this.validateCoverUrl(input.coverUrl || '');
+    if (!coverCheck.ok) {
+      return { ok: false, error: coverCheck.error || 'Некорректная ссылка на обложку', games: this.getGames() };
     }
     const genreLabels: Record<Exclude<GameGenre, 'all' | 'coming_soon'>, string> = {
       stealth: 'Стелс',
@@ -412,11 +440,13 @@ class HubApiService {
       genre: input.genre,
       genre_label: genreLabels[input.genre],
       entry_url: urlCheck.normalized,
+      cover_image: coverCheck.normalized || undefined,
+      hero_image: coverCheck.normalized || undefined,
       version: '1.0.0',
       is_featured: false,
       maintenance: false,
       max_score_per_sec: 150,
-      online_count: 1,
+      online_count: 0,
       status: 'active',
       cover_variant: input.genre === 'puzzle' ? 'orbit' : 'shadow',
       reward_per_100_score: 12,
@@ -657,6 +687,36 @@ class HubApiService {
       heartbeatCount: session.heartbeat_count,
       lastHeartbeatAt: session.last_heartbeat_at,
     };
+  }
+
+  public leaveSession(sessionToken: string): void {
+    const session = this.db.game_sessions[sessionToken];
+    if (session && !session.used && session.status === 'active') {
+      session.used = true;
+      session.status = 'aborted';
+      this.saveDatabase();
+    }
+    if (this.cloudActive) {
+      const serverToken = this.cloudSessionMap.get(sessionToken);
+      if (serverToken) {
+        postCloudLeaveSession(serverToken).catch(() => {});
+        this.cloudSessionMap.delete(sessionToken);
+        this.cloudSessionPromises.delete(sessionToken);
+        return;
+      }
+      const pending = this.cloudSessionPromises.get(sessionToken);
+      if (pending) {
+        pending
+          .then((tok) => {
+            if (tok) postCloudLeaveSession(tok).catch(() => {});
+          })
+          .catch(() => {})
+          .finally(() => {
+            this.cloudSessionMap.delete(sessionToken);
+            this.cloudSessionPromises.delete(sessionToken);
+          });
+      }
+    }
   }
 
   public finishSession(sessionToken: string, payload: SessionFinishPayload): SessionFinishResult {

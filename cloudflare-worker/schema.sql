@@ -96,6 +96,7 @@ CREATE TABLE IF NOT EXISTS catalog_games (
   description TEXT NOT NULL DEFAULT '',
   genre TEXT NOT NULL DEFAULT 'arcade',
   entry_url TEXT NOT NULL,
+  cover_url TEXT NOT NULL DEFAULT '',
   is_custom INTEGER NOT NULL DEFAULT 1,
   created_by INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL,

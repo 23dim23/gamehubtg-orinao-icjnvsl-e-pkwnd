@@ -9,7 +9,7 @@ import {
   UserProfile,
   UserSettings,
 } from '../types';
-import { getApiBase } from '../config/hub';
+import { getApiBase, HUB_ORIGIN } from '../config/hub';
 import { getTelegramInitData } from './telegram';
 
 export interface CloudHydrationSnapshot {
@@ -160,6 +160,13 @@ export async function postCloudHeartbeat(sessionToken: string): Promise<void> {
   });
 }
 
+export async function postCloudLeaveSession(sessionToken: string): Promise<void> {
+  await apiFetch('/api/sessions/leave', {
+    method: 'POST',
+    body: { sessionToken },
+  });
+}
+
 export async function postCloudFinishSession(payload: {
   sessionToken: string;
   score: number;
@@ -208,27 +215,32 @@ export interface SharedCatalogResponse {
 
 export async function fetchCloudGames(): Promise<SharedCatalogResponse | null> {
   const base = getApiBase();
-  try {
-    const response = await fetch(`${base}/api/games`, { method: 'GET' });
-    const contentType = response.headers.get('content-type') || '';
-    if (!response.ok || !contentType.includes('application/json')) {
-      return null;
+  const candidates = base ? [`${base}/api/games`] : ['/api/games', `${HUB_ORIGIN}/api/games`];
+
+  for (const endpoint of candidates) {
+    try {
+      const response = await fetch(endpoint, { method: 'GET' });
+      const contentType = response.headers.get('content-type') || '';
+      if (!response.ok || !contentType.includes('application/json')) {
+        continue;
+      }
+      const data = (await response.json()) as Partial<SharedCatalogResponse>;
+      if (!Array.isArray(data.customGames)) {
+        continue;
+      }
+      return {
+        customGames: data.customGames,
+        urlOverrides: data.urlOverrides && typeof data.urlOverrides === 'object' ? data.urlOverrides : {},
+      };
+    } catch {
+      // Try next candidate
     }
-    const data = (await response.json()) as Partial<SharedCatalogResponse>;
-    if (!Array.isArray(data.customGames)) {
-      return null;
-    }
-    return {
-      customGames: data.customGames,
-      urlOverrides: data.urlOverrides && typeof data.urlOverrides === 'object' ? data.urlOverrides : {},
-    };
-  } catch {
-    return null;
   }
+  return null;
 }
 
 export async function postCloudGameLink(
-  game: Pick<GameRecord, 'game_id' | 'title' | 'description' | 'genre' | 'entry_url'>,
+  game: Pick<GameRecord, 'game_id' | 'title' | 'description' | 'genre' | 'entry_url' | 'cover_image'>,
   isCustom: boolean,
 ): Promise<{ ok: boolean; error?: string; catalog?: SharedCatalogResponse }> {
   const res = await apiFetch<{
@@ -244,6 +256,7 @@ export async function postCloudGameLink(
       description: game.description,
       genre: game.genre,
       entryUrl: game.entry_url,
+      coverUrl: game.cover_image || '',
       isCustom,
     },
   });
